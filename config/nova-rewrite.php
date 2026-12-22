@@ -1,0 +1,135 @@
+<?php
+
+return [
+    /*
+    |--------------------------------------------------------------------------
+    | AI 网关默认值（优先级：后台 DB 设置 -> .env 兜底 -> 此处默认值）
+    | 真实 API Key 绝不写入代码库，首次上线在后台「内容引擎设置」填写（加密落库）。
+    |--------------------------------------------------------------------------
+    */
+    'gateway' => [
+        'enabled' => true,
+        'url' => 'https://magpie.h5devops.top/v1/chat/completions',
+        'api_key' => null,
+        'model' => 'rewrite-default',
+        'timeout' => 120,
+        'connect_timeout' => 15,
+        'retry_times' => 1,
+        'retry_sleep_ms' => 5000,
+        'cooldown_minutes' => 15,
+        'sampling' => [
+            'extraction' => ['temperature' => 0.2],
+            'planning' => ['temperature' => 0.2],
+            'verification' => ['temperature' => 0.2],
+            'revision' => ['temperature' => 0.35],
+            'metadata' => ['temperature' => 0.35],
+            'generation' => [
+                'temperature' => 0.55,
+                'frequency_penalty' => 0.15,
+            ],
+        ],
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
+    | 图库网关默认值（4 站统一使用 pixabay，commons 免 Key 兜底）
+    | 后续换图库只需改 IMAGE_API_DRIVER / IMAGE_API_URL / IMAGE_API_KEY，业务站零改动。
+    |--------------------------------------------------------------------------
+    */
+    'stock_images' => [
+        'driver' => 'pixabay',
+        'url' => null,
+        'api_key' => null,
+        'timeout' => 15,
+        'cooldown_minutes' => 15,
+        'variants' => [
+            1280 => 72,
+            768 => 72,
+            480 => 76,
+        ],
+        'min_width' => 640,
+        'min_height' => 360,
+        'max_pixels' => 25000000,
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
+    | 快速写稿默认值（null = 本地环境默认开，生产默认关）
+    | 开启后跳过工作时段与节奏配额限制（质量门禁不变）。
+    |--------------------------------------------------------------------------
+    */
+    'fast_fill' => null,
+
+    /*
+    |--------------------------------------------------------------------------
+    | 库存缓释发布默认值（与 AI 自动写稿暂停开关解耦）
+    | 仅控制放稿节奏与随机间隔，不绑定各站点 articles 表结构。
+    |--------------------------------------------------------------------------
+    */
+    'drip' => [
+        'enabled' => false,
+        'daily_limit' => 12,
+        'window_start' => 8,
+        'window_end' => 22,
+        'timezone' => 'America/New_York',
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
+    | 门禁模式与默认阈值（新规则/新站可先设 observe 只记录不拦截）
+    |--------------------------------------------------------------------------
+    */
+    'gate_mode' => 'enforce', // enforce | observe
+
+    'gates' => [
+        'shingle8_per_source' => 0.08,
+        'shingle5_per_source' => 0.20,
+        'shingle8_union' => 0.12,
+        'max_common_run' => 12,
+        'source_title_similarity' => 70.0,
+        'site_title_similarity' => 72.0,
+        'self_shingle8' => 0.15,
+        'self_repeat_8gram_enabled' => true,
+        'self_repeat_8gram_max' => 2,
+        'min_words' => 400,
+        'attribution_per_100_words' => 3.5,
+        'attribution_min_count' => 14,
+        'negative_h2_max' => 1,
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
+    | 站点插槽（宿主 config/nova-rewrite.php 仅需填写差异项，切勿整段复制包词表）
+    |--------------------------------------------------------------------------
+    */
+    'site_profile' => [
+        'role' => 'Senior domain editor writing accurate, direct analysis.',
+        'reader' => 'Informed US readers looking for verified facts and clear context.',
+        'emphasize' => [],
+        'avoid' => [],
+        'tone' => 'Clear, direct, restrained, and factual.',
+    ],
+
+    'exempt_phrases' => [],
+    'avoid_terms' => [],
+    'structure_headings' => [],
+
+    // 追加到包内基座规则之上，升级包时新词自动生效
+    'extra_stock_phrases' => [],
+    'extra_prompt_leaks' => [],
+    'extra_vague_attributions' => [],
+    'extra_meta_outlet_patterns' => [],
+
+    // 按规则 ID 禁用个别通用规则（如 ['opening_contrast', 'attribution_density']）
+    'disabled_rules' => [],
+
+    /*
+    |--------------------------------------------------------------------------
+    | HTML 清洗白名单
+    |--------------------------------------------------------------------------
+    */
+    'html' => [
+        'allowed_classes' => ['example', 'specs', 'tablewrap'],
+        'max_input_length' => 500000,
+    ],
+];

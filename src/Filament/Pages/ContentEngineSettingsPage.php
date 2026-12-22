@@ -1,0 +1,218 @@
+<?php
+
+namespace Inova\NovaRewrite\Filament\Pages;
+
+use BackedEnum;
+use Filament\Forms\Components\Placeholder;
+use Filament\Forms\Components\Select;
+use Filament\Forms\Components\TextInput;
+use Filament\Forms\Components\Toggle;
+use Filament\Notifications\Notification;
+use Filament\Pages\Page;
+use Filament\Schemas\Components\Section;
+use Filament\Schemas\Concerns\InteractsWithSchemas;
+use Filament\Schemas\Contracts\HasSchemas;
+use Filament\Schemas\Schema;
+use Filament\Support\Icons\Heroicon;
+use Illuminate\Support\HtmlString;
+use Inova\NovaRewrite\Rules\RuleSet;
+use Inova\NovaRewrite\Rules\Wordlists;
+use Inova\NovaRewrite\Support\ContentConfig;
+use UnitEnum;
+
+/**
+ * 通用内容引擎设置页：仅保留单站运行态参数（开关、采样、超时、门禁模式）。
+ * 网关地址、模型路由、图库地址与全部密钥统一由 webdeploy 下发，排查用 php artisan content:doctor。
+ */
+class ContentEngineSettingsPage extends Page implements HasSchemas
+{
+    use InteractsWithSchemas;
+
+    protected static string|BackedEnum|null $navigationIcon = Heroicon::OutlinedAdjustmentsHorizontal;
+
+    protected static string|UnitEnum|null $navigationGroup = '系统';
+
+    protected static ?int $navigationSort = 20;
+
+    protected static ?string $navigationLabel = '内容引擎';
+
+    protected static ?string $title = '内容引擎设置（规则 v'.Wordlists::RULES_VERSION.'）';
+
+    protected static ?string $slug = 'content-engine-settings';
+
+    protected string $view = 'nova-admin::filament.pages.form-save';
+
+    public ?array $data = [];
+
+    public static function getNavigationBadge(): ?string
+    {
+        $cfg = app(ContentConfig::class);
+
+        return match (true) {
+            $cfg->paused() && $cfg->dripEnabled() => '缓释中',
+            $cfg->paused() => '已暂停',
+            ! $cfg->enforcing() => '观察模式',
+            $cfg->fastFill() => '快速写稿',
+            default => null,
+        };
+    }
+
+    public static function getNavigationBadgeColor(): ?string
+    {
+        $cfg = app(ContentConfig::class);
+
+        return match (true) {
+            $cfg->paused() && $cfg->dripEnabled() => 'info',
+            $cfg->paused() => 'danger',
+            default => 'warning',
+        };
+    }
+
+    public function mount(): void
+    {
+        $cfg = app(ContentConfig::class);
+
+        $this->form->fill([
+            'auto_write' => ! $cfg->paused(),
+            'fast_fill' => $cfg->fastFill(),
+            'drip_enabled' => $cfg->dripEnabled(),
+            'drip_daily_limit' => (int) $cfg->get('drip.daily_limit', 12),
+            'drip_window_start' => (int) $cfg->get('drip.window_start', 8),
+            'drip_window_end' => (int) $cfg->get('drip.window_end', 22),
+            'gateway_timeout' => (int) $cfg->get('gateway.timeout', 120),
+            'gateway_cooldown_minutes' => (int) $cfg->get('gateway.cooldown_minutes', 15),
+            'gen_temperature' => (float) $cfg->get('gateway.sampling.generation.temperature', 0.55),
+            'gen_frequency_penalty' => (float) $cfg->get('gateway.sampling.generation.frequency_penalty', 0.15),
+            'gate_mode' => $cfg->gateMode(),
+        ]);
+    }
+
+    public function form(Schema $schema): Schema
+    {
+        return $schema->statePath('data')->components([
+            Section::make('写稿控制')->columns(2)->schema([
+                Toggle::make('auto_write')->label('自动写稿')->onColor('success')->live()
+                    ->afterStateUpdated(fn (bool $state) => $this->saveSwitch('paused', ! $state, $state ? '自动写稿已开启' : '自动写稿已暂停'))
+                    ->helperText('按配额自动派发，关闭不影响采集与缓释'),
+                Toggle::make('fast_fill')->label('快速写稿')->onColor('warning')->live()
+                    ->afterStateUpdated(fn (bool $state) => $this->saveSwitch('fast_fill', $state, $state ? '快速写稿已开启' : '快速写稿已关闭'))
+                    ->helperText('跳过时段与配额限制，门禁不变'),
+            ]),
+            Section::make('库存缓释发布')
+                ->description('按工作窗口随机间隔释放草稿，独立于自动写稿')
+                ->columns(3)
+                ->schema([
+                    Toggle::make('drip_enabled')->label('启用库存缓释发布')->onColor('info')->live()
+                        ->afterStateUpdated(fn (bool $state) => $this->saveSwitch('drip.enabled', $state, $state ? '库存缓释发布已开启' : '库存缓释发布已关闭'))
+                        ->columnSpanFull(),
+                    TextInput::make('drip_daily_limit')->label('每日缓释上限')
+                        ->integer()->minValue(1)->maxValue(200)->required()
+                        ->visible(fn ($get) => (bool) $get('drip_enabled')),
+                    TextInput::make('drip_window_start')->label('开始小时（0-23）')
+                        ->integer()->minValue(0)->maxValue(23)->required()
+                        ->visible(fn ($get) => (bool) $get('drip_enabled')),
+                    TextInput::make('drip_window_end')->label('结束小时（1-24）')
+                        ->integer()->minValue(1)->maxValue(24)->required()
+                        ->visible(fn ($get) => (bool) $get('drip_enabled')),
+                ]),
+            Section::make('采样与超时')->columns(4)->schema([
+                TextInput::make('gen_temperature')->label('生成温度')->numeric()->minValue(0)->maxValue(2)->step(0.05)->required(),
+                TextInput::make('gen_frequency_penalty')->label('重复惩罚')->numeric()->minValue(0)->maxValue(2)->step(0.05)->required(),
+                TextInput::make('gateway_timeout')->label('超时（秒）')->integer()->minValue(15)->maxValue(300)->required(),
+                TextInput::make('gateway_cooldown_minutes')->label('429 冷却（分钟）')->integer()->minValue(1)->maxValue(120)->required(),
+            ]),
+            Section::make('门禁模式')->schema([
+                Select::make('gate_mode')->label('规则门禁模式')
+                    ->options([
+                        'enforce' => 'enforce（正式拦截）',
+                        'observe' => 'observe（观察模式，仅记录不拦截）',
+                    ])->selectablePlaceholder(false)->live()->required()
+                    ->helperText('升级规则后可先切 observe 观察 20–50 篇再启用拦截'),
+                Placeholder::make('active_rules_list')
+                    ->label('')
+                    ->content(fn ($get) => $this->renderRulesList((string) ($get('gate_mode') ?? 'enforce'))),
+            ]),
+        ]);
+    }
+
+    private function renderRulesList(string $mode): HtmlString
+    {
+        $rules = app(RuleSet::class)->catalog();
+        $gates = app(ContentConfig::class)->gates();
+        $isObserve = $mode === 'observe';
+
+        $rows = '';
+        foreach ($rules as $rule) {
+            $status = $rule['enabled']
+                ? '<span style="color:#15803d;font-weight:500;">生效</span>'
+                : '<span style="color:#9ca3af;">已禁用</span>';
+            if ($isObserve) {
+                $level = '<span style="color:#2563eb;">仅记录</span>';
+            } else {
+                $level = $rule['severity'] === 'reject'
+                    ? '<span style="color:#dc2626;">直接拒稿</span>'
+                    : '<span style="color:#d97706;">触发修订</span>';
+            }
+            $rows .= sprintf(
+                '<tr style="border-top:1px solid #e5e7eb;"><td style="padding:6px 10px;">%s</td><td style="padding:6px 10px;color:#6b7280;font-family:monospace;font-size:12px;">%s</td><td style="padding:6px 10px;">%s</td><td style="padding:6px 10px;">%s</td></tr>',
+                e($rule['label']),
+                e($rule['id']),
+                $level,
+                $status
+            );
+        }
+
+        $thresholds = sprintf(
+            '最小词数 %d · 最长连续重合 %d 词 · 单源 8-gram %.0f%% · 5-gram %.0f%% · 站内标题相似度 %.0f%% · 单篇 8-gram 重复上限 %d 次',
+            (int) ($gates['min_words'] ?? 400),
+            (int) ($gates['max_common_run'] ?? 12),
+            ((float) ($gates['shingle8_per_source'] ?? 0.08)) * 100,
+            ((float) ($gates['shingle5_per_source'] ?? 0.20)) * 100,
+            (float) ($gates['site_title_similarity'] ?? 72),
+            (int) ($gates['self_repeat_8gram_max'] ?? 2),
+        );
+
+        $modeLabel = $isObserve ? '观察模式' : '正式拦截';
+
+        return new HtmlString(
+            '<details style="margin-top:4px;border:1px solid #e5e7eb;border-radius:8px;padding:8px 12px;background:#fafafa;">'
+            .'<summary style="cursor:pointer;font-size:13px;font-weight:500;color:#374151;">查看当前规则清单（v'.e(Wordlists::RULES_VERSION).' · '.$modeLabel.'，共 '.count($rules).' 条）</summary>'
+            .'<div style="margin-top:8px;font-size:12px;color:#6b7280;">'.e($thresholds).'</div>'
+            .'<table style="width:100%;margin-top:8px;border-collapse:collapse;font-size:13px;text-align:left;">'
+            .'<thead><tr style="color:#6b7280;font-size:12px;"><th style="padding:6px 10px;">规则</th><th style="padding:6px 10px;">ID</th><th style="padding:6px 10px;">动作</th><th style="padding:6px 10px;">状态</th></tr></thead>'
+            .'<tbody>'.$rows.'</tbody></table></details>'
+        );
+    }
+
+    private function saveSwitch(string $key, bool $value, string $message): void
+    {
+        app(ContentConfig::class)->set($key, $value, 'boolean');
+        Notification::make()->title($message)->success()->send();
+    }
+
+    public function save(): void
+    {
+        $state = $this->form->getState();
+        $cfg = app(ContentConfig::class);
+
+        $cfg->set('paused', ! (bool) $state['auto_write'], 'boolean');
+        $cfg->set('fast_fill', (bool) $state['fast_fill'], 'boolean');
+        $cfg->set('drip.enabled', (bool) $state['drip_enabled'], 'boolean');
+        if (array_key_exists('drip_daily_limit', $state)) {
+            $cfg->set('drip.daily_limit', (int) $state['drip_daily_limit'], 'integer');
+        }
+        if (array_key_exists('drip_window_start', $state)) {
+            $cfg->set('drip.window_start', (int) $state['drip_window_start'], 'integer');
+        }
+        if (array_key_exists('drip_window_end', $state)) {
+            $cfg->set('drip.window_end', (int) $state['drip_window_end'], 'integer');
+        }
+        $cfg->set('gateway.timeout', (int) $state['gateway_timeout'], 'integer');
+        $cfg->set('gateway.cooldown_minutes', (int) $state['gateway_cooldown_minutes'], 'integer');
+        $cfg->set('gateway.sampling.generation.temperature', (float) $state['gen_temperature'], 'string');
+        $cfg->set('gateway.sampling.generation.frequency_penalty', (float) $state['gen_frequency_penalty'], 'string');
+        $cfg->set('gate_mode', (string) $state['gate_mode'], 'string');
+
+        Notification::make()->title('内容引擎设置已保存')->success()->send();
+    }
+}

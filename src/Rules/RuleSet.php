@@ -1,0 +1,125 @@
+<?php
+
+namespace Inova\NovaRewrite\Rules;
+
+/**
+ * 合并包内基座规则与站点差异配置（追加 + 禁用，杜绝宿主整段覆盖导致升级失效）。
+ */
+class RuleSet
+{
+    public function version(): string
+    {
+        return Wordlists::RULES_VERSION;
+    }
+
+    public function isEnabled(string $ruleId): bool
+    {
+        return ! in_array($ruleId, (array) config('nova-rewrite.disabled_rules', []), true);
+    }
+
+    public function aiClichePattern(): string
+    {
+        $terms = array_merge(
+            Wordlists::AI_CLICHES,
+            array_map(fn ($t) => preg_quote(trim((string) $t), '/'), array_filter((array) config('nova-rewrite.extra_stock_phrases', [])))
+        );
+
+        return '/\b(?:'.implode('|', $terms).')\b/i';
+    }
+
+    public function promptLeakPattern(): string
+    {
+        $patterns = array_merge(
+            Wordlists::PROMPT_LEAKS,
+            array_filter((array) config('nova-rewrite.extra_prompt_leaks', []))
+        );
+
+        return '/'.implode('|', $patterns).'/i';
+    }
+
+    public function vagueAttributionPattern(): string
+    {
+        $terms = array_merge(
+            Wordlists::VAGUE_ATTRIBUTIONS,
+            array_map(fn ($t) => preg_quote(trim((string) $t), '/'), array_filter((array) config('nova-rewrite.extra_vague_attributions', [])))
+        );
+
+        return '/\b(?:'.implode('|', $terms).')\b/i';
+    }
+
+    /** @return list<string> */
+    public function exemptPhrases(): array
+    {
+        return array_values(array_filter(array_map('strval', (array) config('nova-rewrite.exempt_phrases', []))));
+    }
+
+    /** @return list<string> */
+    public function avoidTerms(): array
+    {
+        return array_values(array_filter(array_map('strval', (array) config('nova-rewrite.avoid_terms', []))));
+    }
+
+    /** @return list<string> */
+    public function structureHeadings(): array
+    {
+        return array_values(array_unique(array_filter(array_map(
+            fn ($h) => strtolower(trim((string) $h)),
+            (array) config('nova-rewrite.structure_headings', [])
+        ))));
+    }
+
+    /** @return list<string> */
+    public function disabledRules(): array
+    {
+        return array_values(array_unique(array_filter(array_map('strval', (array) config('nova-rewrite.disabled_rules', [])))));
+    }
+
+    /**
+     * 当前规则目录（单一真相源，供后台设置页折叠清单与自检命令展示）。
+     *
+     * @return list<array{id: string, label: string, severity: string, enabled: bool}>
+     */
+    public function catalog(): array
+    {
+        $items = [
+            ['min_words', '最小叙事词数', 'reject'],
+            ['missing_h2', '缺少 <h2> 小标题', 'reject'],
+            ['prompt_leak', '指令泄露与占位符', 'revise'],
+            ['avoid_term', '站点违禁词', 'revise'],
+            ['ai_cliche', 'AI 口癖与对冲套话', 'revise'],
+            ['missing_info_meta', '缺料元评论', 'revise'],
+            ['meta_outlet', '元报道指代腔', 'revise'],
+            ['vague_attribution', '模糊无来源归因', 'revise'],
+            ['opening_preamble', '空洞开场白', 'revise'],
+            ['opening_contrast', '首段对比套话', 'revise'],
+            ['template_h2', '照抄大纲模板 H2', 'revise'],
+            ['stock_h2_prefix', '模板前缀 H2', 'revise'],
+            ['negative_h2', '否定留白式 H2 扎堆', 'revise'],
+            ['attribution_density', '报道动词密度过高', 'revise'],
+            ['number_check', '未核实数字核对', 'revise'],
+            ['repeat_8gram', '单篇 8-gram 自重复', 'revise'],
+            ['title_similarity', '站内标题查重', 'revise'],
+        ];
+
+        return array_map(fn (array $row) => [
+            'id' => $row[0],
+            'label' => $row[1],
+            'severity' => $row[2],
+            'enabled' => $row[2] === 'reject' || $this->isEnabled($row[0]),
+        ], $items);
+    }
+
+    /** @return array<string, mixed> */
+    public function summary(): array
+    {
+        return [
+            'rules_version' => $this->version(),
+            'extra_stock_phrases' => count(array_filter((array) config('nova-rewrite.extra_stock_phrases', []))),
+            'extra_prompt_leaks' => count(array_filter((array) config('nova-rewrite.extra_prompt_leaks', []))),
+            'extra_vague_attributions' => count(array_filter((array) config('nova-rewrite.extra_vague_attributions', []))),
+            'exempt_phrases' => count($this->exemptPhrases()),
+            'avoid_terms' => count($this->avoidTerms()),
+            'disabled_rules' => $this->disabledRules(),
+        ];
+    }
+}
