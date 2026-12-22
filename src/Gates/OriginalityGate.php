@@ -38,17 +38,24 @@ class OriginalityGate
 
         // 一次遍历汇总全部超标来源，防止修订完第一源后又撞第二源耗尽配额。
         foreach ($sources as $i => $source) {
-            $sourceWords = TextTools::words((string) ($source['text'] ?? ''), $exempt);
+            $sourcePlain = TextTools::blockPlainText((string) ($source['text'] ?? ''));
+            $sourceComparable = TextTools::stripMatchingQuotes($sourcePlain, $body);
+            $draftComparable = TextTools::stripMatchingQuotes($body, $sourcePlain);
+            $draftWordsForSource = TextTools::words($draftComparable, $exempt);
+            $sourceWords = TextTools::words($sourceComparable, $exempt);
             $s8 = TextTools::shingles($sourceWords, 8);
             $s5 = TextTools::shingles($sourceWords, 5);
             $allSource8 += $s8;
             $allSource5 += $s5;
-            $shared8 = array_intersect_key($a8, $s8);
+            $d8 = TextTools::shingles($draftWordsForSource, 8);
+            $d5 = TextTools::shingles($draftWordsForSource, 5);
+            $shared8 = array_intersect_key($d8, $s8);
             $union += $shared8;
 
-            $c8 = count($a8) ? count($shared8) / count($a8) : 0.0;
-            $c5 = count($a5) ? count(array_intersect_key($a5, $s5)) / count($a5) : 0.0;
-            $run = $this->longestRun($articleWords, $sourceWords, (int) $cfg['max_common_run'] + 1);
+            $c8 = count($d8) ? count($shared8) / count($d8) : 0.0;
+            $c5 = count($d5) ? count(array_intersect_key($d5, $s5)) / count($d5) : 0.0;
+            $runDetail = $this->longestCommonWordRunDetail($draftWordsForSource, $sourceWords);
+            $run = $runDetail['len'];
             $titleSim = 0.0;
             similar_text(mb_strtolower($title), mb_strtolower((string) ($source['title'] ?? '')), $titleSim);
             $metrics['sources'][] = [
@@ -68,7 +75,12 @@ class OriginalityGate
                 $overlap = true;
             }
             if ($run > $cfg['max_common_run']) {
-                $issues[] = ['type' => 'overlap', 'detail' => sprintf('与来源 s%d 存在超过 %d 词的连续相同措辞', $i + 1, $cfg['max_common_run']), 'fix' => self::OVERLAP_FIX];
+                $issues[] = [
+                    'type' => 'overlap',
+                    'detail' => sprintf('与来源 s%d 存在 %d 词连续相同措辞（"%s"）', $i + 1, $run, $runDetail['phrase']),
+                    'matched' => $runDetail['phrase'],
+                    'fix' => self::OVERLAP_FIX,
+                ];
                 $overlap = true;
             }
             if ($titleSim >= $cfg['source_title_similarity']) {
@@ -159,15 +171,57 @@ class OriginalityGate
 
     public function longestRun(array $a, array $b, int $n): int
     {
-        $longest = 0;
-        for ($k = 5; $k <= $n; $k++) {
-            if (array_intersect_key(TextTools::shingles($a, $k), TextTools::shingles($b, $k)) === []) {
-                break;
-            }
-            $longest = $k;
+        return min($n, $this->longestCommonWordRunDetail($a, $b)['len']);
+    }
+
+    /**
+     * 基于 4-gram 倒排索引计算两个词序列的最长公共连续词串长度与命中短语（避免 O(M*N)）。
+     *
+     * @param  array<int, string>  $draftWords
+     * @param  array<int, string>  $refWords
+     * @return array{len: int, phrase: string}
+     */
+    public function longestCommonWordRunDetail(array $draftWords, array $refWords): array
+    {
+        $dLen = count($draftWords);
+        $rLen = count($refWords);
+        $seedLen = 4;
+        if ($dLen < $seedLen || $rLen < $seedLen) {
+            return ['len' => 0, 'phrase' => ''];
         }
 
-        return $longest;
+        $index = [];
+        for ($j = 0; $j <= $rLen - $seedLen; $j++) {
+            $key = $refWords[$j].' '.$refWords[$j + 1].' '.$refWords[$j + 2].' '.$refWords[$j + 3];
+            $index[$key][] = $j;
+        }
+
+        $best = 0;
+        $bestStart = 0;
+        for ($i = 0; $i <= $dLen - $seedLen; $i++) {
+            $key = $draftWords[$i].' '.$draftWords[$i + 1].' '.$draftWords[$i + 2].' '.$draftWords[$i + 3];
+            if (! isset($index[$key])) {
+                continue;
+            }
+            foreach ($index[$key] as $j) {
+                if ($i > 0 && $j > 0 && $draftWords[$i - 1] === $refWords[$j - 1]) {
+                    continue;
+                }
+                $len = $seedLen;
+                while ($i + $len < $dLen && $j + $len < $rLen && $draftWords[$i + $len] === $refWords[$j + $len]) {
+                    $len++;
+                }
+                if ($len > $best) {
+                    $best = $len;
+                    $bestStart = $i;
+                }
+            }
+        }
+
+        return [
+            'len' => $best,
+            'phrase' => $best > 0 ? implode(' ', array_slice($draftWords, $bestStart, $best)) : '',
+        ];
     }
 
     /**

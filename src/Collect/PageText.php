@@ -6,6 +6,9 @@ use DOMDocument;
 use DOMElement;
 use DOMNode;
 use DOMXPath;
+use GuzzleHttp\Psr7\Uri;
+use GuzzleHttp\Psr7\UriResolver;
+use Inova\NovaRewrite\Pipeline\HtmlAssembler;
 
 /**
  * 通用 HTML 正文提取器：自动剥离导航、页脚、脚本与推广块，保留表格上下文并按词数截断。
@@ -136,5 +139,71 @@ class PageText
         }
 
         return false;
+    }
+
+    /** 从 HTML 的 og:image / twitter:image / link[rel=image_src] 提取高清封面图候选 */
+    public static function extractCoverImage(string $html, string $baseUrl = ''): ?string
+    {
+        if (trim($html) === '') {
+            return null;
+        }
+
+        $dom = new DOMDocument;
+        $prev = libxml_use_internal_errors(true);
+        $dom->loadHTML('<?xml encoding="UTF-8">'.$html, LIBXML_NONET);
+        libxml_clear_errors();
+        libxml_use_internal_errors($prev);
+        $xpath = new DOMXPath($dom);
+
+        $queries = [
+            ['//meta[@property="og:image:secure_url"]/@content', true],
+            ['//meta[@property="og:image"]/@content', true],
+            ['//meta[@name="og:image"]/@content', true],
+            ['//meta[@name="twitter:image"]/@content', true],
+            ['//meta[@property="twitter:image"]/@content', true],
+            ['//meta[@name="twitter:image:src"]/@content', true],
+            ['//link[@rel="image_src"]/@href', true],
+        ];
+
+        foreach ($queries as [$query]) {
+            $nodes = $xpath->query($query);
+            if (! $nodes || $nodes->length === 0) {
+                continue;
+            }
+            $raw = trim(html_entity_decode((string) $nodes->item(0)?->nodeValue, ENT_QUOTES | ENT_HTML5));
+            if ($raw === '' || str_starts_with($raw, 'data:')) {
+                continue;
+            }
+            $resolved = $baseUrl !== '' && ! preg_match('#^https?://#i', $raw)
+                ? (string) UriResolver::resolve(new Uri($baseUrl), new Uri($raw))
+                : $raw;
+            if (! HtmlAssembler::isInvalidImageUrl($resolved)) {
+                return $resolved;
+            }
+        }
+
+        return null;
+    }
+
+    /** 将懒加载 img（data-src / data-lazy-src / data-original）提升为真实 src，丢弃仅含 data: 占位符的图 */
+    public static function promoteLazyImages(string $html): string
+    {
+        return (string) preg_replace_callback('/<img\b[^>]*>/i', static function (array $match): string {
+            $tag = $match[0];
+            foreach (['data-src', 'data-lazy-src', 'data-original'] as $attr) {
+                if (preg_match('/\s'.$attr.'=(["\'])(?!data:)([^"\']+)\1/i', $tag, $lazy)) {
+                    $candidate = trim($lazy[2]);
+                    if (preg_match('/^(?:javascript|vbscript):/i', $candidate) === 1) {
+                        continue;
+                    }
+                    $tag = (string) preg_replace('/\s(src|'.$attr.')=(["\'])[^"\']*\2/i', '', $tag);
+                    $tag = '<img src="'.$candidate.'"'.substr($tag, 4);
+                    break;
+                }
+            }
+            $tag = (string) preg_replace('/\sdata-(lazy-)?srcset=(["\'])[^"\']*\2/i', '', $tag);
+
+            return preg_match('/\ssrc=(["\'])(?!data:)[^"\']+\1/i', $tag) === 1 ? $tag : '';
+        }, $html);
     }
 }

@@ -38,8 +38,26 @@ class PublishGate
         $rules = $this->rules ?? new RuleSet;
         $issues = [];
 
-        if ($rules->isEnabled('ai_cliche') && preg_match($rules->aiClichePattern(), $allText, $match)) {
-            $issues[] = $this->issue('ai_cliche', "Remove AI cliché or hedging phrasing (\"{$match[0]}\") and replace with direct factual reporting.");
+        if ($rules->isEnabled('ai_cliche')) {
+            if (preg_match($rules->aiClichePattern(), $allText, $match)) {
+                $issues[] = $this->issue('ai_cliche', "Remove AI cliché or hedging phrasing (\"{$match[0]}\") and replace with direct factual reporting.");
+            } elseif (($classicHits = $this->countClassicFillers($allText)) !== []) {
+                $sample = implode('", "', array_slice(array_keys($classicHits), 0, 5));
+                $issues[] = $this->issue('ai_cliche', "Reduce repetitive AI-favored wording (\"{$sample}\") and use plain, concrete language.");
+            }
+        }
+
+        if ($rules->isEnabled('placeholder') && preg_match(Wordlists::PLACEHOLDERS, $allText, $match)) {
+            $issues[] = $this->issue('placeholder', "Remove placeholder or null-value artifact (\"{$match[0]}\").");
+        }
+
+        if ($rules->isEnabled('foreign_script') && preg_match(Wordlists::FOREIGN_SCRIPT, $allText, $match)) {
+            $issues[] = $this->issue('foreign_script', "Replace non-Latin text (\"{$match[0]}\") with accurate English wording.");
+        }
+
+        $unquotedBody = TextTools::stripQuotedSpans($allText);
+        if ($rules->isEnabled('first_person') && preg_match(Wordlists::FIRST_PERSON, $unquotedBody, $match)) {
+            $issues[] = $this->issue('first_person', "Remove first-person reporting claim (\"{$match[0]}\"); attribute to the named source instead.");
         }
 
         if ($rules->isEnabled('missing_info_meta') && preg_match(Wordlists::MISSING_INFO_META, $allText, $match)) {
@@ -78,7 +96,7 @@ class PublishGate
         $cfg = ($this->config ?? new ContentConfig)->gates();
         $narrative = TextTools::narrativeHtml($body);
         $plain = TextTools::blockPlainText($narrative);
-        $words = str_word_count($plain);
+        $words = TextTools::wordCount($narrative);
         $maxRate = (float) ($cfg['attribution_per_100_words'] ?? 3.5);
         $minCount = (int) ($cfg['attribution_min_count'] ?? 14);
 
@@ -138,7 +156,7 @@ class PublishGate
         $allText = trim($title."\n".$dek."\n".TextTools::blockPlainText($body));
 
         $issues = [];
-        $wordCount = str_word_count(TextTools::blockPlainText($body));
+        $wordCount = TextTools::wordCount($body);
         $minWords = (int) ($draft['min_words'] ?? ($cfg['min_words'] ?? 400));
 
         // 致命硬伤（reject）
@@ -147,6 +165,16 @@ class PublishGate
         }
         if (! preg_match('/<h2\b/i', $body)) {
             $issues[] = ['rule' => 'missing_h2', 'severity' => 'reject', 'message' => 'Article body must contain at least one <h2> heading.'];
+        }
+        if ($rules->isEnabled('heading_hierarchy')) {
+            $hasH1 = preg_match('/<h1\b/i', $body) === 1;
+            $h3Pos = stripos($body, '<h3');
+            $h2Pos = stripos($body, '<h2');
+            if ($hasH1 || ($h3Pos !== false && ($h2Pos === false || $h3Pos < $h2Pos))) {
+                $issues[] = $this->issue('heading_hierarchy', $hasH1
+                    ? 'Remove <h1> from the article body and start section headings with <h2>.'
+                    : 'Ensure an <h2> heading appears before any <h3> subheading.');
+            }
         }
 
         // 指令泄露 / 违禁词 / 文风
@@ -168,6 +196,21 @@ class PublishGate
         if (isset($draft['facts_text']) && $draft['facts_text'] !== '' && $rules->isEnabled('number_check')) {
             foreach (($this->numberCheck ?? new NumberCheck)->issues($title."\n".$dek."\n".$body, (string) $draft['facts_text']) as $msg) {
                 $issues[] = $this->issue('number_check', $msg);
+            }
+        }
+
+        // 未核实泛化 100% 核对（有 facts_text 或 sources 基准时启用）
+        if ($rules->isEnabled('unverified_100_percent') && preg_match('/\b100\s*%/u', $allText) === 1) {
+            $referenceParts = [];
+            if (! empty($draft['facts_text'])) {
+                $referenceParts[] = (string) $draft['facts_text'];
+            }
+            foreach ((array) ($draft['sources'] ?? []) as $src) {
+                $referenceParts[] = (string) ($src['text'] ?? '');
+            }
+            $reference = implode("\n", $referenceParts);
+            if ($reference !== '' && preg_match('/\b100\s*(?:%|percent\b)/iu', TextTools::blockPlainText($reference)) !== 1) {
+                $issues[] = $this->issue('unverified_100_percent', 'Replace unverified generic "100%" with plain wording such as "completely" or "in full".');
             }
         }
 
@@ -433,6 +476,82 @@ class PublishGate
         }
 
         return $out;
+    }
+
+    /**
+     * 判断修订后的重合是否仅为"整体 8g/5g 均达标、仅孤立短片段 13~20 词重合"。
+     *
+     * @param  array<string, mixed>  $metrics
+     * @param  array<string, mixed>  $cfg
+     */
+    public static function isMildIsolatedRunOverlap(array $metrics, array $cfg = [], int $hardMaxRun = 20): bool
+    {
+        $sources = $metrics['sources'] ?? [];
+        if (! is_array($sources) || $sources === []) {
+            return false;
+        }
+
+        $max8 = (float) ($cfg['shingle8_per_source'] ?? 0.08);
+        $max5 = (float) ($cfg['shingle5_per_source'] ?? 0.20);
+        foreach ($sources as $src) {
+            if (! is_array($src)) {
+                return false;
+            }
+            if ((float) ($src['shingle8'] ?? 1) > $max8
+                || (float) ($src['shingle5'] ?? 1) > $max5
+                || (int) ($src['common_run'] ?? 999) > $hardMaxRun) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * 将修订后重检结果拆分为阻断红线与可放行软瑕疵（防建站期孤立短重合误删）。
+     *
+     * @return array{blocking: list<array<string, mixed>>, warnings: list<array<string, mixed>>}
+     */
+    public static function partitionAfterRevision(GateResult $result, array $cfg = [], int $hardMaxRun = 20): array
+    {
+        $blockingRules = ['min_words', 'missing_h2', 'overlap', 'overlap_sentence', 'self', 'prompt_leak', 'placeholder', 'first_person', 'foreign_script'];
+        $softOverlapOnly = self::isMildIsolatedRunOverlap($result->metrics, $cfg, $hardMaxRun);
+        $blocking = [];
+        $warnings = [];
+
+        foreach ($result->issues as $issue) {
+            $rule = (string) ($issue['rule'] ?? '');
+            if (($issue['severity'] ?? '') === 'reject') {
+                $blocking[] = $issue;
+            } elseif ($softOverlapOnly && in_array($rule, ['overlap', 'overlap_sentence'], true)) {
+                $warnings[] = $issue;
+            } elseif (in_array($rule, $blockingRules, true)) {
+                $blocking[] = $issue;
+            } else {
+                $warnings[] = $issue;
+            }
+        }
+
+        return ['blocking' => $blocking, 'warnings' => $warnings];
+    }
+
+    /**
+     * @return array<string, int> 命中的温和型 AI 常用词频次（总命中 >= 3 才返回）
+     */
+    private function countClassicFillers(string $text): array
+    {
+        $lower = mb_strtolower($text);
+        $hits = [];
+        $total = 0;
+        foreach (Wordlists::CLASSIC_FILLERS as $phrase) {
+            $count = (int) preg_match_all('/\b'.preg_quote($phrase, '/').'\b/iu', $lower);
+            if ($count > 0) {
+                $hits[$phrase] = $count;
+                $total += $count;
+            }
+        }
+
+        return $total >= 3 ? $hits : [];
     }
 
     /** @return array{rule: string, severity: string, message: string, fix: string} */

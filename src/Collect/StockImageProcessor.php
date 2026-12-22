@@ -4,6 +4,7 @@ namespace Inova\NovaRewrite\Collect;
 
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
+use Inova\NovaRewrite\Support\UrlNormalizer;
 use RuntimeException;
 
 /**
@@ -59,36 +60,184 @@ class StockImageProcessor
         string $diskName = 'public',
         bool $rejectNearBlack = true,
     ): array {
+        $this->assertSafeFormat($bytes);
+
         $size = @getimagesizefromstring($bytes);
         if (! $size || $size[0] < $this->minWidth || $size[1] < $this->minHeight || ($size[0] * $size[1]) >= $this->maxPixels) {
             throw new RuntimeException("图片尺寸不合法：需至少 {$this->minWidth}×{$this->minHeight} 且小于 {$this->maxPixels} 像素");
         }
 
-        $src = @imagecreatefromstring($bytes);
-        if ($src === false) {
-            throw new RuntimeException('无法解码图片数据');
-        }
+        $originalMemory = $this->raiseMemoryLimit();
 
-        $src = $this->fixOrientation($src, $bytes);
+        try {
+            $src = @imagecreatefromstring($bytes);
+            if ($src === false) {
+                throw new RuntimeException('无法解码图片数据');
+            }
 
-        if ($rejectNearBlack && $this->isNearBlack($src)) {
+            $src = $this->fixOrientation($src, $bytes);
+
+            if ($rejectNearBlack && $this->isNearBlack($src)) {
+                imagedestroy($src);
+                throw new RuntimeException('图片中心区域过暗，跳过入库');
+            }
+
+            $dir = trim($directory, '/');
+            $basePath = ($dir !== '' ? $dir.'/' : '').Str::uuid().'.webp';
+            $written = $this->writeVariants($src, $basePath, $diskName);
             imagedestroy($src);
-            throw new RuntimeException('图片中心区域过暗，跳过入库');
+
+            $primaryWidth = (int) array_key_first($this->variants);
+
+            return [
+                'path' => $basePath,
+                'variants' => $written,
+                'width' => $primaryWidth,
+                'height' => (int) round($primaryWidth * 9 / 16),
+            ];
+        } finally {
+            $this->restoreMemoryLimit($originalMemory);
+        }
+    }
+
+    /**
+     * 针对常见缩略图 URL 生成升清候选（高清晰度排前，原 URL 兜底）。
+     * 跳过已签名参数、/imgproxy/ 与 /cdn-cgi/image/ 路径。
+     *
+     * @return list<string>
+     */
+    public static function expandUpgradeUrls(string $url, int $minWidth = 600, int $minHeight = 320, int $maxWidth = 1280): array
+    {
+        $encoded = UrlNormalizer::encodeRemote($url);
+        if ($encoded === null) {
+            $trimmed = trim($url);
+
+            return $trimmed === '' ? [] : [$trimmed];
         }
 
-        $dir = trim($directory, '/');
-        $basePath = ($dir !== '' ? $dir.'/' : '').Str::uuid().'.webp';
-        $written = $this->writeVariants($src, $basePath, $diskName);
-        imagedestroy($src);
+        $candidates = [];
+        $parts = parse_url($encoded);
+        $scheme = $parts['scheme'] ?? '';
+        $host = $parts['host'] ?? '';
+        $port = isset($parts['port']) ? ':'.$parts['port'] : '';
+        $path = $parts['path'] ?? '';
+        $query = $parts['query'] ?? '';
 
-        $primaryWidth = (int) array_key_first($this->variants);
+        // 1. WordPress 裁切缩略图后缀：foo-150x150.jpg / foo-300x200.webp
+        if ($scheme !== '' && $host !== '' && preg_match('/^(.*)-(\d{2,4})x(\d{2,4})(\.(?:jpe?g|png|webp))$/i', $path, $m)) {
+            if ((int) $m[2] < $minWidth || (int) $m[3] < $minHeight) {
+                $candidates[] = $scheme.'://'.$host.$port.$m[1].$m[4].($query !== '' ? '?'.$query : '');
+            }
+        }
 
-        return [
-            'path' => $basePath,
-            'variants' => $written,
-            'width' => $primaryWidth,
-            'height' => (int) round($primaryWidth * 9 / 16),
-        ];
+        // 2. 未签名的小尺寸查询参数（?w=150 / ?width=300 / ?resize=300,200）
+        $lowerPath = strtolower($path);
+        $isSignedProxy = str_contains($lowerPath, '/imgproxy/') || str_contains($lowerPath, '/cdn-cgi/image/');
+        if (! $isSignedProxy && $scheme !== '' && $host !== '' && $query !== '') {
+            parse_str($query, $params);
+            $signedKeys = ['sig', 'signature', 's', 'hmac', 'token', 'auth', 'x-amz-signature', 'expires'];
+            $hasSig = false;
+            foreach (array_keys($params) as $k) {
+                if (in_array(strtolower((string) $k), $signedKeys, true)) {
+                    $hasSig = true;
+                    break;
+                }
+            }
+
+            if (! $hasSig) {
+                $upgraded = $params;
+                $changed = false;
+                foreach (['w', 'width'] as $key) {
+                    if (isset($upgraded[$key]) && is_numeric($upgraded[$key]) && (int) $upgraded[$key] > 0 && (int) $upgraded[$key] < $minWidth) {
+                        $upgraded[$key] = $maxWidth;
+                        unset($upgraded['h'], $upgraded['height']);
+                        $changed = true;
+                    }
+                }
+                foreach (['resize', 'fit'] as $key) {
+                    if (isset($upgraded[$key]) && is_string($upgraded[$key]) && preg_match('/^(\d+)[,x](\d+)$/i', $upgraded[$key], $rm)) {
+                        if ((int) $rm[1] < $minWidth || (int) $rm[2] < $minHeight) {
+                            unset($upgraded[$key]);
+                            $changed = true;
+                        }
+                    }
+                }
+                if ($changed) {
+                    $qs = http_build_query($upgraded);
+                    $candidates[] = $scheme.'://'.$host.$port.$path.($qs !== '' ? '?'.$qs : '');
+                }
+            }
+        }
+
+        $candidates[] = $encoded;
+
+        return array_values(array_unique($candidates));
+    }
+
+    private function assertSafeFormat(string $bytes): void
+    {
+        if (str_starts_with(ltrim(substr($bytes, 0, 256)), '<svg')) {
+            throw new RuntimeException('不支持 SVG 图片处理');
+        }
+
+        $mime = '';
+        if (extension_loaded('fileinfo')) {
+            $finfo = new \finfo(FILEINFO_MIME_TYPE);
+            $mime = (string) $finfo->buffer($bytes);
+        } elseif (str_starts_with($bytes, "\x47\x49\x46\x38")) {
+            $mime = 'image/gif';
+        }
+
+        if (str_contains($mime, 'gif')) {
+            throw new RuntimeException('不支持 GIF 动图处理');
+        }
+        if (str_contains($mime, 'svg')) {
+            throw new RuntimeException('不支持 SVG 图片处理');
+        }
+        if (str_contains($mime, 'avif') && ! function_exists('imagecreatefromavif')) {
+            throw new RuntimeException('当前 GD 不支持 AVIF 图片解码');
+        }
+    }
+
+    private function raiseMemoryLimit(): ?string
+    {
+        $original = ini_get('memory_limit');
+        if ($original === false || (int) $original === -1) {
+            return null;
+        }
+        if ($this->toBytes($original) >= 512 * 1024 * 1024) {
+            return null;
+        }
+        @ini_set('memory_limit', '512M');
+
+        return $original;
+    }
+
+    private function restoreMemoryLimit(?string $original): void
+    {
+        if ($original === null) {
+            return;
+        }
+        if ($this->toBytes($original) > memory_get_usage(true) + (4 * 1024 * 1024)) {
+            @ini_set('memory_limit', $original);
+        }
+    }
+
+    private function toBytes(string $value): int
+    {
+        $value = trim($value);
+        if ($value === '') {
+            return 0;
+        }
+        $unit = strtolower($value[strlen($value) - 1]);
+        $num = (int) $value;
+
+        return match ($unit) {
+            'g' => $num * 1024 * 1024 * 1024,
+            'm' => $num * 1024 * 1024,
+            'k' => $num * 1024,
+            default => $num,
+        };
     }
 
     /**

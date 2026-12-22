@@ -27,12 +27,44 @@ class TextTools
     }
 
     /**
+     * 统一正文词数口径（以字母开头的连续词，含 ' ’ -；与 str_word_count 区分，避免数字与连字符跨环节口径不一致）。
+     */
+    public static function wordCount(string $html): int
+    {
+        return (int) preg_match_all("/(?<![A-Za-z0-9])[A-Za-z][A-Za-z0-9'’-]*/u", self::blockPlainText($html));
+    }
+
+    /** 剥离双引号直接引语（供第一人称实测检测防误杀直接引语） */
+    public static function stripQuotedSpans(string $text): string
+    {
+        $normalized = str_replace(['“', '”', '‘', '’'], ['"', '"', "'", "'"], $text);
+
+        return (string) preg_replace('/"[^"]{4,500}"/u', ' ', $normalized);
+    }
+
+    /** 剥离同时出现在参考文本中的双引号直接引语（自动引语豁免） */
+    public static function stripMatchingQuotes(string $text, string $reference): string
+    {
+        $normText = str_replace(['“', '”', '‘', '’'], ['"', '"', "'", "'"], $text);
+        $refNorm = mb_strtolower(str_replace(['“', '”', '‘', '’'], ['"', '"', "'", "'"], $reference));
+
+        return (string) preg_replace_callback('/"([^"]{12,350})"/u', function (array $m) use ($refNorm): string {
+            $core = trim(rtrim(mb_strtolower($m[1]), '.,;:!?'));
+            if ($core !== '' && str_contains($refNorm, $core)) {
+                return ' ';
+            }
+
+            return $m[0];
+        }, $normText);
+    }
+
+    /**
      * @param  list<string>  $exemptPhrases
      * @return array<int, string>
      */
     public static function words(string $text, array $exemptPhrases = []): array
     {
-        $plain = mb_strtolower(self::blockPlainText($text));
+        $plain = mb_strtolower(str_replace('’', "'", self::blockPlainText($text)));
 
         foreach ($exemptPhrases as $i => $phrase) {
             if ($phrase !== '') {
@@ -40,7 +72,8 @@ class TextTools
             }
         }
 
-        preg_match_all('/[a-z0-9_]+/u', $plain, $m);
+        // 支持完整 Unicode 字母（重音地名/人名）与撇号词，避免截断分词
+        preg_match_all('/[\p{L}\p{N}_]+(?:\'[\p{L}]+)?/u', $plain, $m);
 
         return $m[0];
     }

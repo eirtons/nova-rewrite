@@ -8,7 +8,7 @@ namespace Inova\NovaRewrite\Rules;
  */
 final class Wordlists
 {
-    public const RULES_VERSION = '1.0.0';
+    public const RULES_VERSION = '1.1.0';
 
     public const REFUSAL_MARKERS = [
         "i can't help",
@@ -17,10 +17,19 @@ final class Wordlists
         'i am sorry',
         'unable to assist',
         'outside my capabilities',
+        'as a development-focused ai assistant',
         'as an ai assistant',
         "i can't complete",
         'i cannot complete',
         'i need to see',
+        'could you provide',
+        'the html you',
+        'appears to be cut off',
+        'only contains the page header',
+        'only includes the article',
+        "doesn't contain the actual",
+        "i'm looking for the content",
+        "i can't discuss that",
     ];
 
     /** AI 陈词滥调、防御性对冲与万能对比套句 */
@@ -57,7 +66,42 @@ final class Wordlists
         'answer different(?:\s+\w+){0,2}\s+questions',
         'serve different(?:\s+\w+){0,2}\s+purposes',
         'measure different(?:\s+\w+){0,2}\s+things',
+        'the useful next step',
+        'useful next step is',
+        'next step is to',
+        'as a way to',
+        'but it does not',
+        'the part most people overlook',
+        "here's the thing:",
+        'my read is',
     ];
+
+    /** 温和型 AI 常用词（单篇累计命中 >= 3 次才提示修订，避免正常英文用词误杀） */
+    public const CLASSIC_FILLERS = [
+        'robust',
+        'leverage',
+        'utilize',
+        'facilitate',
+        'cutting-edge',
+        'state-of-the-art',
+        'innovative solution',
+        'moving forward',
+        'going forward',
+        'crucial',
+        'comprehensive',
+        'furthermore',
+        'additionally',
+        'moreover',
+    ];
+
+    /** 英文稿件混入的非拉丁文字（防路由模型偶发异语泄露） */
+    public const FOREIGN_SCRIPT = '/[\p{Han}\p{Arabic}\p{Cyrillic}\p{Hebrew}\p{Thai}\p{Hiragana}\p{Katakana}\p{Hangul}\p{Devanagari}]+/u';
+
+    /** 空值与模板占位符残留 */
+    public const PLACEHOLDERS = '/\b(None|null|undefined|NaN)\s+(percent|%|billion|million|points?|miles?|mi|km|kWh|kW|mph|hours?|minutes?)\b|(?:^|[:(\[]\s*)undefined\b|\bTODO\b|(?i:lorem ipsum)|\[(insert|source|citation)[^\]]*\]|\{\{|\}\}/';
+
+    /** 第一人称实测/亲历表述（扫描前需先剥离双引号直接引语） */
+    public const FIRST_PERSON = '/\b(we|our team|our editors|I)\s+(tested|reviewed|analyzed|drove|test-drove|measured|owned|spoke with|interviewed|visited|witnessed|spent a week)\b/i';
 
     /** 缺料元评论与二手报告元引用（阈值 = 1） */
     public const MISSING_INFO_META = '/\b(?:the\s+reported\s+(?:details|facts|figures|information)\s+do(?:es)?\s+not|the\s+available\s+(?:information|data|details|facts|figures|report)\s+do(?:es)?\s+not|the\s+cited\s+(?:information|data|figures|report|source|study)|(?:the|this|that)\s+(?:available\s+|cited\s+|reported\s+)?(?:report|information|data|source)\s+(?:do(?:es)?\s+not|doesn\'t|describes|identifies(?:[^.!?]|\.\d){0,80}\bbut\s+do(?:es)?\s+not)|(?:they|it|these\s+(?:figures|details|numbers|results)|those\s+(?:figures|details|numbers|results))\s+do(?:es)?\s+not\s+(?:establish|isolate|quantify|prove|explain|specify|indicate|show)|do(?:es)?\s+not\s+establish)\b/i';
@@ -79,9 +123,8 @@ final class Wordlists
         '\bfact\s+sheet\b',
         '\bdata\s+block\b',
         '\bas\s+an\s+ai\b',
-        '\blorem\s+ipsum\b',
-        '\bTODO\b',
-        '\bwe\s+(?:interviewed|tested|witnessed|drove|measured|analyzed)\b',
+        '\bthe\s+summary\s+box\b',
+        '\bthe\s+(?:original|source)\s+article\b',
         '\bour\s+(?:reporters|editors|team)\b',
         '\bit\s+remains\s+to\s+be\s+seen\b',
         '\[\[',
@@ -109,5 +152,6 @@ final class Wordlists
     public const TRACKED_TITLE_VERBS = [
         'adds', 'targets', 'reports', 'offers', 'plans', 'seeks', 'eyes',
         'faces', 'signs', 'backs', 'weighs', 'signals', 'marks',
+        'launches', 'unveils', 'reveals', 'expands', 'brings', 'updates',
     ];
 }

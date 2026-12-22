@@ -68,11 +68,16 @@ class AiClient
             $rawReqId = $response->header('x-request-id');
             $requestId = $rawReqId !== '' ? preg_replace('/[^A-Za-z0-9._:-]/', '', substr($rawReqId, 0, 80)) : null;
 
-            $payload = $response->json() ?? [];
-            $this->lastUsage = $payload['usage'] ?? null;
-
-            $this->assertNotStructuredRefusal($payload);
-            $text = $this->outputText($payload);
+            $format = $this->apiFormat();
+            $payload = $response->json();
+            if (is_array($payload)) {
+                $this->lastUsage = $this->normalizeUsage($payload['usage'] ?? null, $format);
+                $this->assertNotStructuredRefusal($payload);
+                $text = $this->outputText($payload, $format);
+            } else {
+                $this->lastUsage = null;
+                $text = $this->parseSseText($response->body(), $format);
+            }
             $this->assertNotRefusal($text);
 
             return self::decodeJsonObject($text);
@@ -101,9 +106,9 @@ class AiClient
                 'timeout_seconds' => $timeout,
                 'http_status' => $httpStatus,
                 'request_id' => $requestId,
-                'prompt_tokens' => $this->lastUsage['prompt_tokens'] ?? null,
-                'cached_tokens' => $this->lastUsage['prompt_tokens_details']['cached_tokens'] ?? null,
-                'completion_tokens' => $this->lastUsage['completion_tokens'] ?? null,
+                'prompt_tokens' => $this->lastUsage['input_tokens'] ?? $this->lastUsage['prompt_tokens'] ?? null,
+                'cached_tokens' => $this->lastUsage['cached_tokens'] ?? $this->lastUsage['prompt_tokens_details']['cached_tokens'] ?? null,
+                'completion_tokens' => $this->lastUsage['output_tokens'] ?? $this->lastUsage['completion_tokens'] ?? null,
                 'failure' => $failure,
             ]);
         }
@@ -125,6 +130,52 @@ class AiClient
         throw_unless(is_array($data), RuntimeException::class, 'AI 返回的不是合法 JSON：'.Str::limit((string) $cleaned, 200));
 
         return $data;
+    }
+
+    /** 容错提取字符串字段，防模型偶发把标量返回成数组导致类型错误 */
+    public static function extractStringField(mixed $value): string
+    {
+        if (is_string($value)) {
+            return trim($value);
+        }
+        if (is_int($value) || is_float($value)) {
+            return (string) $value;
+        }
+        if (is_array($value)) {
+            foreach ($value as $item) {
+                if (is_string($item) && trim($item) !== '') {
+                    return trim($item);
+                }
+            }
+        }
+
+        return '';
+    }
+
+    /** 在 HTML 段落/标题闭合边界处安全截断长文，避免切断标签 */
+    public static function truncateAtParagraph(string $content, int $maxLength): string
+    {
+        if (mb_strlen($content, 'UTF-8') <= $maxLength) {
+            return $content;
+        }
+
+        $truncated = mb_substr($content, 0, $maxLength, 'UTF-8');
+        $positions = array_filter([
+            strrpos($truncated, '</p>'),
+            strrpos($truncated, '</div>'),
+            strrpos($truncated, '</h1>'),
+            strrpos($truncated, '</h2>'),
+            strrpos($truncated, '</h3>'),
+        ], static fn ($pos) => $pos !== false);
+
+        if ($positions !== []) {
+            $gtPos = strpos($truncated, '>', max($positions));
+            if ($gtPos !== false) {
+                return substr($truncated, 0, $gtPos + 1);
+            }
+        }
+
+        return $truncated;
     }
 
     /**
@@ -175,15 +226,40 @@ class AiClient
     private function request(string $instructions, array $input, int $maxTokens, string $model, ?string $stage, int $timeout): Response
     {
         $cfg = $this->config();
-        $body = array_merge([
-            'model' => $model,
-            'response_format' => ['type' => 'json_object'],
-            'max_tokens' => $maxTokens,
-            'messages' => [
-                ['role' => 'system', 'content' => $instructions],
-                ['role' => 'user', 'content' => json_encode($input, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE)],
-            ],
-        ], $this->samplingFor($stage));
+        $url = (string) $cfg->get('gateway.url');
+        $format = $this->apiFormat();
+        $encodedInput = (string) json_encode($input, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE);
+        $encodedInput = mb_convert_encoding($encodedInput, 'UTF-8', 'UTF-8');
+        $sampling = $this->samplingFor($stage);
+
+        if ($format === 'anthropic') {
+            $body = array_merge([
+                'model' => $model,
+                'max_tokens' => $maxTokens,
+                'system' => [['type' => 'text', 'text' => $instructions, 'cache_control' => ['type' => 'ephemeral']]],
+                'messages' => [['role' => 'user', 'content' => $encodedInput]],
+            ], isset($sampling['temperature']) ? ['temperature' => $sampling['temperature']] : []);
+        } elseif ($format === 'openai-responses') {
+            $body = array_merge([
+                'model' => $model,
+                'max_output_tokens' => $maxTokens,
+                'text' => ['format' => ['type' => 'json_object']],
+                'input' => [
+                    ['role' => 'system', 'content' => $instructions],
+                    ['role' => 'user', 'content' => $encodedInput],
+                ],
+            ], isset($sampling['temperature']) ? ['temperature' => $sampling['temperature']] : []);
+        } else {
+            $body = array_merge([
+                'model' => $model,
+                'response_format' => ['type' => 'json_object'],
+                'max_tokens' => $maxTokens,
+                'messages' => [
+                    ['role' => 'system', 'content' => $instructions],
+                    ['role' => 'user', 'content' => $encodedInput],
+                ],
+            ], $sampling);
+        }
 
         return Http::withToken((string) $cfg->get('gateway.api_key'))
             ->acceptJson()
@@ -196,14 +272,70 @@ class AiClient
                     || ($e instanceof RequestException && ($e->response->serverError() || $e->response->status() === 429)),
                 throw: true
             )
-            ->post((string) $cfg->get('gateway.url'), $body)
+            ->post($url, $body)
             ->throw();
     }
 
-    private function outputText(array $response): string
+    private function apiFormat(): string
     {
+        $url = (string) $this->config()->get('gateway.url');
+        if (str_contains($url, '/v1/messages')) {
+            return 'anthropic';
+        }
+        if (str_contains($url, '/responses')) {
+            return 'openai-responses';
+        }
+
+        return 'openai-chat';
+    }
+
+    /** @return array<string, mixed>|null */
+    private function normalizeUsage(mixed $usage, string $format): ?array
+    {
+        if (! is_array($usage)) {
+            return null;
+        }
+
+        return match ($format) {
+            'anthropic' => [
+                'input_tokens' => (int) ($usage['input_tokens'] ?? 0) + (int) ($usage['cache_read_input_tokens'] ?? 0) + (int) ($usage['cache_creation_input_tokens'] ?? 0),
+                'cached_tokens' => (int) ($usage['cache_read_input_tokens'] ?? 0),
+                'output_tokens' => (int) ($usage['output_tokens'] ?? 0),
+            ],
+            'openai-responses' => [
+                'input_tokens' => (int) ($usage['input_tokens'] ?? 0),
+                'cached_tokens' => (int) ($usage['input_tokens_details']['cached_tokens'] ?? 0),
+                'output_tokens' => (int) ($usage['output_tokens'] ?? 0),
+            ],
+            default => [
+                'input_tokens' => (int) ($usage['prompt_tokens'] ?? 0),
+                'cached_tokens' => (int) ($usage['prompt_tokens_details']['cached_tokens'] ?? 0),
+                'output_tokens' => (int) ($usage['completion_tokens'] ?? 0),
+                'prompt_tokens' => (int) ($usage['prompt_tokens'] ?? 0),
+                'completion_tokens' => (int) ($usage['completion_tokens'] ?? 0),
+            ],
+        };
+    }
+
+    private function outputText(array $response, string $format = 'openai-chat'): string
+    {
+        if ($format === 'anthropic' && is_array($response['content'] ?? null)) {
+            $parts = [];
+            foreach ($response['content'] as $item) {
+                if (($item['type'] ?? '') === 'text' && is_string($item['text'] ?? null)) {
+                    $parts[] = $item['text'];
+                }
+            }
+
+            return implode('', $parts);
+        }
+
         if (isset($response['choices'][0]['message']['content'])) {
             return (string) $response['choices'][0]['message']['content'];
+        }
+
+        if (is_string($response['output_text'] ?? null) && $response['output_text'] !== '') {
+            return $response['output_text'];
         }
 
         foreach ($response['output'] ?? [] as $item) {
@@ -215,6 +347,31 @@ class AiClient
         }
 
         return '';
+    }
+
+    private function parseSseText(string $body, string $format): string
+    {
+        $content = '';
+        foreach (preg_split('/\R/', $body) ?: [] as $line) {
+            if (! str_starts_with($line, 'data: ')) {
+                continue;
+            }
+            $data = substr($line, 6);
+            if ($data === '[DONE]') {
+                break;
+            }
+            $decoded = json_decode($data, true);
+            if (! is_array($decoded)) {
+                continue;
+            }
+            $content .= match ($format) {
+                'anthropic' => ($decoded['type'] ?? '') === 'content_block_delta' ? (string) ($decoded['delta']['text'] ?? '') : '',
+                'openai-responses' => ($decoded['type'] ?? '') === 'response.output_text.delta' ? (string) ($decoded['delta'] ?? '') : '',
+                default => (string) ($decoded['choices'][0]['delta']['content'] ?? ''),
+            };
+        }
+
+        return $content;
     }
 
     private function config(): ContentConfig
