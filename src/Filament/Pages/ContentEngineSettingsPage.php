@@ -115,12 +115,19 @@ class ContentEngineSettingsPage extends Page implements HasSchemas
                         ->integer()->minValue(1)->maxValue(24)->required()
                         ->visible(fn ($get) => (bool) $get('drip_enabled')),
                 ]),
-            Section::make('采样与超时')->columns(4)->schema([
-                TextInput::make('gen_temperature')->label('生成温度')->numeric()->minValue(0)->maxValue(2)->step(0.05)->required(),
-                TextInput::make('gen_frequency_penalty')->label('重复惩罚')->numeric()->minValue(0)->maxValue(2)->step(0.05)->required(),
-                TextInput::make('gateway_timeout')->label('超时（秒）')->integer()->minValue(15)->maxValue(300)->required(),
-                TextInput::make('gateway_cooldown_minutes')->label('429 冷却（分钟）')->integer()->minValue(1)->maxValue(120)->required(),
-            ]),
+            Section::make('采样与超时')
+                ->description('仅影响写正文阶段；抽取/核验固定 0.2，修订固定 0.35')
+                ->columns(4)
+                ->schema([
+                    TextInput::make('gen_temperature')->label('生成温度（创意度）')->numeric()->minValue(0)->maxValue(2)->step(0.05)->required()
+                        ->helperText('越低越稳、越高越灵活；建议 0.45–0.65'),
+                    TextInput::make('gen_frequency_penalty')->label('重复惩罚（防复读）')->numeric()->minValue(0)->maxValue(2)->step(0.05)->required()
+                        ->helperText('抑制同篇重复用词，0 为关闭；建议 0.1–0.25'),
+                    TextInput::make('gateway_timeout')->label('请求超时（秒）')->integer()->minValue(15)->maxValue(300)->required()
+                        ->helperText('单次 AI 接口等待上限'),
+                    TextInput::make('gateway_cooldown_minutes')->label('429 冷却（分钟）')->integer()->minValue(1)->maxValue(120)->required()
+                        ->helperText('触发限流后暂停请求时长'),
+                ]),
             Section::make('门禁模式')->schema([
                 Select::make('gate_mode')->label('规则门禁模式')
                     ->options([
