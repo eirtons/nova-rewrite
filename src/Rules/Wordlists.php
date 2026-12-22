@@ -8,7 +8,7 @@ namespace Inova\NovaRewrite\Rules;
  */
 final class Wordlists
 {
-    public const RULES_VERSION = '1.1.0';
+    public const RULES_VERSION = '1.0.0';
 
     public const REFUSAL_MARKERS = [
         "i can't help",
