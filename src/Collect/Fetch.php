@@ -74,11 +74,19 @@ class Fetch
             $host = self::validate($url, $domains);
             throw_if(self::coolingDown($url), RuntimeException::class, '来源限流，等待重试');
 
-            $options = ['progress' => function ($total, $downloaded) use ($max) {
-                if (max($total, $downloaded) > $max) {
-                    throw new RuntimeException('响应过大');
-                }
-            }];
+            $options = [
+                'on_headers' => function ($response) use ($max): void {
+                    $length = $response->getHeaderLine('Content-Length');
+                    if (is_numeric($length) && (int) $length > $max) {
+                        throw new RuntimeException('响应过大');
+                    }
+                },
+                'progress' => function ($total, $downloaded) use ($max): void {
+                    if (max($total, $downloaded) > $max) {
+                        throw new RuntimeException('响应过大');
+                    }
+                },
+            ];
 
             if (! app()->runningUnitTests()) {
                 $ip = gethostbyname($host);
@@ -89,19 +97,7 @@ class Fetch
                 }
             }
 
-            $r = Http::withUserAgent(self::userAgent())
-                ->withoutRedirecting()
-                ->withOptions($options)
-                ->connectTimeout(5)
-                ->timeout(18)
-                ->retry(
-                    2,
-                    app()->runningUnitTests() ? 0 : 2000,
-                    fn ($e) => $e instanceof ConnectionException
-                        || ($e instanceof RequestException && $e->response->serverError()),
-                    throw: false
-                )
-                ->get($url);
+            $r = $this->sendWithHttp2Fallback($url, $options);
 
             if ($r->status() === 429) {
                 Cache::put('nova_rewrite:source_cooldown:'.self::domain($url), true, self::retryDelay($r->header('Retry-After')));
@@ -118,5 +114,41 @@ class Fetch
         }
 
         throw new RuntimeException('超出跳转限制');
+    }
+
+    /**
+     * 发送请求并在命中 HTTP/2 断流（cURL 56 / 92）时自动降级 HTTP/1.1 重试一次。
+     *
+     * @param  array<string, mixed>  $options
+     */
+    private function sendWithHttp2Fallback(string $url, array $options): \Illuminate\Http\Client\Response
+    {
+        try {
+            return Http::withUserAgent(self::userAgent())
+                ->withoutRedirecting()
+                ->withOptions($options)
+                ->connectTimeout(5)
+                ->timeout(18)
+                ->retry(
+                    2,
+                    app()->runningUnitTests() ? 0 : 2000,
+                    fn ($e) => $e instanceof ConnectionException
+                        || ($e instanceof RequestException && $e->response->serverError()),
+                    throw: false
+                )
+                ->get($url);
+        } catch (ConnectionException $e) {
+            if (! preg_match('/cURL error (?:56|92)|HTTP\/2/i', $e->getMessage())) {
+                throw $e;
+            }
+            $options['curl'] = ($options['curl'] ?? []) + [CURLOPT_HTTP_VERSION => CURL_HTTP_VERSION_1_1];
+
+            return Http::withUserAgent(self::userAgent())
+                ->withoutRedirecting()
+                ->withOptions($options)
+                ->connectTimeout(5)
+                ->timeout(18)
+                ->get($url);
+        }
     }
 }

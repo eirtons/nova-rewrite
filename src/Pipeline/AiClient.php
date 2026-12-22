@@ -21,6 +21,15 @@ class AiClient
 {
     public const COOLDOWN_KEY = 'nova_rewrite:ai:cooldown';
 
+    public const TRANSPORT_COOLDOWN_KEY = 'nova_rewrite:ai:transport_cooldown';
+
+    private const STAGE_TIMEOUTS = [
+        'metadata' => 60,
+        'planning' => 60,
+        'extraction' => 120,
+        'verification' => 120,
+    ];
+
     public ?array $lastUsage = null;
 
     public function __construct(
@@ -29,7 +38,7 @@ class AiClient
 
     public function coolingDown(): bool
     {
-        return Cache::has(self::COOLDOWN_KEY);
+        return Cache::has(self::COOLDOWN_KEY) || Cache::has(self::TRANSPORT_COOLDOWN_KEY);
     }
 
     public function enabled(): bool
@@ -43,36 +52,61 @@ class AiClient
     public function json(string $instructions, array $input, int $maxTokens = 8000, ?string $model = null, ?string $stage = null): array
     {
         $cfg = $this->config();
-        throw_unless($this->enabled(), RuntimeException::class, 'AI 网关未启用或未配置 API Key（请在后台「内容引擎设置」填写）。');
+        throw_unless($this->enabled(), RuntimeException::class, 'AI 网关未启用或未配置 API Key（请在 .env 中配置 REWRITE_API_KEY）。');
 
         $resolvedModel = filled($model) ? (string) $model : (string) $cfg->get('gateway.model', 'rewrite-default');
         $cooldownMinutes = max(1, (int) $cfg->get('gateway.cooldown_minutes', 15));
+        $timeout = self::STAGE_TIMEOUTS[$stage ?? ''] ?? (int) $cfg->get('gateway.timeout', 120);
+        $started = hrtime(true);
+        $httpStatus = null;
+        $requestId = null;
+        $failure = null;
 
         try {
-            $response = $this->request($instructions, $input, $maxTokens, $resolvedModel, $stage);
+            $response = $this->request($instructions, $input, $maxTokens, $resolvedModel, $stage, $timeout);
+            $httpStatus = $response->status();
+            $rawReqId = $response->header('x-request-id');
+            $requestId = $rawReqId !== '' ? preg_replace('/[^A-Za-z0-9._:-]/', '', substr($rawReqId, 0, 80)) : null;
+
+            $payload = $response->json() ?? [];
+            $this->lastUsage = $payload['usage'] ?? null;
+
+            $this->assertNotStructuredRefusal($payload);
+            $text = $this->outputText($payload);
+            $this->assertNotRefusal($text);
+
+            return self::decodeJsonObject($text);
         } catch (RequestException $e) {
-            if ($e->response->status() === 429) {
+            $httpStatus = $e->response->status();
+            $failure = 'http_'.$httpStatus;
+            if ($httpStatus === 429) {
                 Cache::put(self::COOLDOWN_KEY, true, now()->addMinutes($cooldownMinutes));
+            } elseif ($httpStatus >= 500) {
+                Cache::add(self::TRANSPORT_COOLDOWN_KEY, true, now()->addSeconds(120));
             }
             throw $e;
-        }
-
-        $payload = $response->json() ?? [];
-        $this->lastUsage = $payload['usage'] ?? null;
-        if ($this->lastUsage) {
-            Log::info('nova_rewrite.ai_usage', [
+        } catch (ConnectionException $e) {
+            $failure = 'connection';
+            Cache::add(self::TRANSPORT_COOLDOWN_KEY, true, now()->addSeconds(120));
+            throw $e;
+        } catch (RuntimeException $e) {
+            $failure = 'invalid_output';
+            throw $e;
+        } finally {
+            $elapsedMs = (int) round((hrtime(true) - $started) / 1_000_000);
+            Log::info('nova_rewrite.ai_call', [
                 'stage' => $stage,
                 'model' => $resolvedModel,
+                'elapsed_ms' => $elapsedMs,
+                'timeout_seconds' => $timeout,
+                'http_status' => $httpStatus,
+                'request_id' => $requestId,
                 'prompt_tokens' => $this->lastUsage['prompt_tokens'] ?? null,
                 'cached_tokens' => $this->lastUsage['prompt_tokens_details']['cached_tokens'] ?? null,
                 'completion_tokens' => $this->lastUsage['completion_tokens'] ?? null,
+                'failure' => $failure,
             ]);
         }
-
-        $text = $this->outputText($payload);
-        $this->assertNotRefusal($text);
-
-        return self::decodeJsonObject($text);
     }
 
     /**
@@ -113,6 +147,21 @@ class AiClient
         };
     }
 
+    private function assertNotStructuredRefusal(array $payload): void
+    {
+        $msgRefusal = $payload['choices'][0]['message']['refusal'] ?? null;
+        if (filled($msgRefusal)) {
+            throw new RuntimeException('AI 返回结构化拒答：'.Str::limit((string) $msgRefusal, 160));
+        }
+        foreach ($payload['output'] ?? [] as $item) {
+            foreach ($item['content'] ?? [] as $content) {
+                if (($content['type'] ?? null) === 'refusal') {
+                    throw new RuntimeException('AI 返回结构化拒答：'.Str::limit((string) ($content['refusal'] ?? ''), 160));
+                }
+            }
+        }
+    }
+
     private function assertNotRefusal(string $text): void
     {
         $clean = mb_strtolower(str_replace('’', "'", html_entity_decode(strip_tags($text), ENT_QUOTES | ENT_HTML5)));
@@ -123,7 +172,7 @@ class AiClient
         }
     }
 
-    private function request(string $instructions, array $input, int $maxTokens, string $model, ?string $stage): Response
+    private function request(string $instructions, array $input, int $maxTokens, string $model, ?string $stage, int $timeout): Response
     {
         $cfg = $this->config();
         $body = array_merge([
@@ -139,7 +188,7 @@ class AiClient
         return Http::withToken((string) $cfg->get('gateway.api_key'))
             ->acceptJson()
             ->connectTimeout((int) $cfg->get('gateway.connect_timeout', 15))
-            ->timeout((int) $cfg->get('gateway.timeout', 120))
+            ->timeout($timeout)
             ->retry(
                 (int) $cfg->get('gateway.retry_times', 1),
                 (int) $cfg->get('gateway.retry_sleep_ms', 5000),

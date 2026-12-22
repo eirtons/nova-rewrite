@@ -15,7 +15,7 @@ class HtmlAssemblerTest extends TestCase
         $clean = $assembler->clean($raw, ['https://example.com/ok']);
 
         $this->assertStringContainsString('<h2>Main Title</h2>', $clean);
-        $this->assertStringContainsString('<p>Bare opening line with <a href="https://example.com/ok">Approved</a> and Blocked.</p>', $clean);
+        $this->assertStringContainsString('<p>Bare opening line with <a href="https://example.com/ok" rel="noopener">Approved</a> and Blocked.</p>', $clean);
         $this->assertStringNotContainsString('evil.test', $clean);
         $this->assertStringNotContainsString('class="evil"', $clean);
         $this->assertStringContainsString('<p>Second paragraph.</p>', $clean);

@@ -35,6 +35,7 @@ class HtmlAssembler
             ->allowElement('blockquote')
             ->allowElement('table', ['class'])->allowElement('thead')->allowElement('tbody')->allowElement('tr')->allowElement('th', ['scope'])->allowElement('td')
             ->allowElement('a', ['href', 'title', 'rel'])
+            ->forceAttribute('a', 'rel', 'noopener')
             ->allowElement('aside', ['class'])
             ->allowLinkSchemes(['https', 'http', 'mailto'])
             ->allowRelativeLinks()
@@ -133,8 +134,8 @@ class HtmlAssembler
         $allowed = array_flip(array_map('trim', $allowedLinks));
 
         return (string) preg_replace_callback(
-            '#<a\b[^>]*href=["\']([^"\']*)["\'][^>]*>(.*?)</a>#is',
-            fn ($m) => isset($allowed[trim($m[1])]) ? $m[0] : $m[2],
+            '#<a\b[^>]*href=(["\'])([^"\']*)\1[^>]*>(.*?)</a>#is',
+            fn ($m) => isset($allowed[trim($m[2])]) ? $m[0] : $m[3],
             $html
         );
     }

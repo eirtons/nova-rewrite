@@ -244,6 +244,197 @@ class PublishGate
         }
     }
 
+    /**
+     * 统计近期标题中过度集中的句式（冒号 / How / Why / 高频动词），供写前注入与元数据修复。
+     *
+     * @param  iterable<string>  $recentTitles
+     * @param  list<string>|null  $trackedVerbs
+     * @return list<string>
+     */
+    public static function overusedTitlePatterns(iterable $recentTitles, ?array $trackedVerbs = null): array
+    {
+        $titles = [];
+        foreach ($recentTitles as $t) {
+            $t = trim((string) $t);
+            if ($t !== '') {
+                $titles[] = $t;
+            }
+        }
+
+        $total = count($titles);
+        if ($total < 5) {
+            return [];
+        }
+
+        $verbs = $trackedVerbs ?? Wordlists::TRACKED_TITLE_VERBS;
+        $verbPattern = $verbs !== [] ? '/\b('.implode('|', array_map(fn ($v) => preg_quote($v, '/'), $verbs)).')\b/i' : null;
+        $colon = 0;
+        $how = 0;
+        $why = 0;
+        $verbCounts = [];
+
+        foreach ($titles as $t) {
+            if (str_contains($t, ':')) {
+                $colon++;
+            }
+            if (preg_match('/^how\b/i', $t)) {
+                $how++;
+            }
+            if (preg_match('/^why\b/i', $t)) {
+                $why++;
+            }
+            if ($verbPattern !== null && preg_match($verbPattern, $t, $m)) {
+                $v = strtolower($m[1]);
+                $verbCounts[$v] = ($verbCounts[$v] ?? 0) + 1;
+            }
+        }
+
+        $patterns = [];
+        if ($colon >= 4 && ($colon / $total) > 0.25) {
+            $patterns[] = 'colon';
+        }
+        if ($how >= 3 && ($how / $total) > 0.20) {
+            $patterns[] = 'how_opener';
+        }
+        if ($why >= 3 && ($why / $total) > 0.20) {
+            $patterns[] = 'why_opener';
+        }
+        foreach ($verbCounts as $verb => $count) {
+            if ($count >= 3 && ($count / $total) >= 0.25) {
+                $patterns[] = 'verb:'.$verb;
+            }
+        }
+
+        return $patterns;
+    }
+
+    /** @param  list<string>  $avoidPatterns */
+    public static function matchesTitlePattern(string $title, array $avoidPatterns): ?string
+    {
+        $t = trim($title);
+        foreach ($avoidPatterns as $pattern) {
+            if ($pattern === 'colon' && str_contains($t, ':')) {
+                return 'colon';
+            }
+            if ($pattern === 'how_opener' && preg_match('/^how\b/i', $t)) {
+                return 'how_opener';
+            }
+            if ($pattern === 'why_opener' && preg_match('/^why\b/i', $t)) {
+                return 'why_opener';
+            }
+            if (str_starts_with($pattern, 'verb:')) {
+                $verb = substr($pattern, 5);
+                if ($verb !== '' && preg_match('/\b'.preg_quote($verb, '/').'\b/i', $t)) {
+                    return $pattern;
+                }
+            }
+        }
+
+        return null;
+    }
+
+    /** 检查标题是否疑似截断（悬空介词/未闭合括号引号） */
+    public static function incompleteTitle(string $title): bool
+    {
+        $t = trim($title);
+        if ($t === '') {
+            return true;
+        }
+        if (preg_match('/\b(?:a|an|the|of|to|in|on|at|for|with|and|or|by|from|into|over|under|as)\s*$/i', $t)) {
+            return true;
+        }
+
+        return substr_count($t, '(') !== substr_count($t, ')')
+            || substr_count($t, '[') !== substr_count($t, ']');
+    }
+
+    /**
+     * 纯元数据校验（供 3 选 1 标题/摘要轻量修复使用，不触碰正文）。
+     *
+     * @param  iterable<string>  $recentTitles
+     * @param  list<string>  $avoidPatterns
+     * @return list<string>
+     */
+    public function metadataIssues(string $title, string $excerpt, iterable $recentTitles = [], array $avoidPatterns = []): array
+    {
+        $issues = [];
+        $tLen = mb_strlen(trim($title));
+        if ($tLen < 35 || $tLen > 85) {
+            $issues[] = "Headline length {$tLen} is outside 35–85 characters; target 50–70 characters.";
+        }
+        if (self::incompleteTitle($title)) {
+            $issues[] = 'Headline appears incomplete or truncated; write a full declarative headline.';
+        }
+        if ($matched = self::matchesTitlePattern($title, $avoidPatterns)) {
+            $issues[] = "Headline uses overused pattern \"{$matched}\"; choose a distinct declarative structure.";
+        }
+        $threshold = (float) (($this->config ?? new ContentConfig)->gates()['site_title_similarity'] ?? 72.0);
+        if ($closest = TitleSimilarity::closest($title, $recentTitles, $threshold)) {
+            $issues[] = "Headline is too similar to existing article \"{$closest}\".";
+        }
+        $eLen = mb_strlen(trim($excerpt));
+        if ($eLen < 90 || $eLen > 190) {
+            $issues[] = "Excerpt length {$eLen} is outside 90–190 characters; target 120–155 characters.";
+        }
+        if ($leak = $this->promptLeakIssue($title."\n".$excerpt)) {
+            $issues[] = $leak;
+        }
+
+        return $issues;
+    }
+
+    /** 判断是否仅剩轻量文风/措辞问题（支撑双档修订配额） */
+    public static function isLightweightStyleOnly(GateResult $result): bool
+    {
+        if ($result->rejected() || $result->issues === []) {
+            return false;
+        }
+
+        $lightweight = [
+            'ai_cliche', 'missing_info_meta', 'meta_outlet', 'vague_attribution',
+            'opening_preamble', 'opening_contrast', 'template_h2', 'stock_h2_prefix',
+            'negative_h2', 'attribution_density', 'prompt_leak',
+        ];
+
+        foreach ($result->issues as $issue) {
+            if (! in_array($issue['rule'] ?? '', $lightweight, true)) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * 清理背景事实卡：过滤占位键，限制每项长度 <= 60、最多 5 条。
+     *
+     * @param  array<string, mixed>  $background
+     * @return array<string, string>
+     */
+    public static function cleanBackground(array $background, int $maxItems = 5, int $maxLength = 60): array
+    {
+        $out = [];
+        foreach ($background as $key => $value) {
+            $k = trim((string) $key);
+            if ($k === '' || preg_match('/^(?:key|placeholder|none|n\/a|example)$/i', $k)) {
+                continue;
+            }
+            if (! is_scalar($value)) {
+                continue;
+            }
+            $v = trim((string) $value);
+            if ($v === '' || preg_match('/^(?:none|n\/a|unknown|tbd|\.\.\.)$/i', $v) || mb_strlen($v) > $maxLength) {
+                continue;
+            }
+            $out[$k] = $v;
+            if (count($out) >= $maxItems) {
+                break;
+            }
+        }
+
+        return $out;
+    }
+
     /** @return array{rule: string, severity: string, message: string, fix: string} */
     private function issue(string $rule, string $message): array
     {
