@@ -12,6 +12,7 @@ return [
         'url' => 'https://magpie.h5devops.top/v1/chat/completions',
         'api_key' => null,
         'model' => 'rewrite-default',
+        'extract_model' => null,
         'timeout' => 120,
         'connect_timeout' => 15,
         'retry_times' => 1,

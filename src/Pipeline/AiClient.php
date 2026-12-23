@@ -54,7 +54,11 @@ class AiClient
         $cfg = $this->config();
         throw_unless($this->enabled(), RuntimeException::class, 'AI 网关未启用或未配置 API Key（请在 .env 中配置 REWRITE_API_KEY）。');
 
-        $resolvedModel = filled($model) ? (string) $model : (string) $cfg->get('gateway.model', 'rewrite-default');
+        $resolvedModel = filled($model)
+            ? (string) $model
+            : ($stage === 'extraction' && filled($cfg->get('gateway.extract_model'))
+                ? (string) $cfg->get('gateway.extract_model')
+                : (string) $cfg->get('gateway.model', 'rewrite-default'));
         $cooldownMinutes = max(1, (int) $cfg->get('gateway.cooldown_minutes', 15));
         $timeout = self::STAGE_TIMEOUTS[$stage ?? ''] ?? (int) $cfg->get('gateway.timeout', 120);
         $started = hrtime(true);

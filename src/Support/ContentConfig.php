@@ -23,6 +23,7 @@ class ContentConfig
         'gateway.url' => ['env' => ['REWRITE_API_URL']],
         'gateway.api_key' => ['env' => ['REWRITE_API_KEY'], 'secret' => true],
         'gateway.model' => ['env' => ['REWRITE_MODEL']],
+        'gateway.extract_model' => ['env' => ['REWRITE_EXTRACT_MODEL']],
         'gateway.timeout' => ['env' => ['REWRITE_API_TIMEOUT'], 'type' => 'integer'],
         'gateway.cooldown_minutes' => ['env' => ['REWRITE_COOLDOWN_MINUTES'], 'type' => 'integer'],
         'gateway.sampling.generation.temperature' => ['env' => ['REWRITE_GEN_TEMPERATURE'], 'type' => 'float'],

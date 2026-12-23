@@ -144,32 +144,33 @@ class HtmlAssembler
             return '';
         }
 
-        // 先按完整块级标签切分，避免 "<h2>Title</h2>\nBare line" 单换行紧贴时漏包 <p>
-        $parts = preg_split(
-            '/(<(?:p|h[1-6]|ul|ol|table|blockquote|aside|figure|div)\b[^>]*>[\s\S]*?<\/(?:p|h[1-6]|ul|ol|table|blockquote|aside|figure|div)>)/iu',
-            $trimmed,
-            -1,
-            PREG_SPLIT_DELIM_CAPTURE | PREG_SPLIT_NO_EMPTY
-        );
-        if ($parts === false) {
-            return $trimmed;
+        // 先按完整块级标签（反向引用匹配同名闭合标签）切分，保护嵌套 blockquote/aside 不被拆断
+        $out = [];
+        $cursor = 0;
+        preg_match_all('/<(p|h[1-6]|ul|ol|table|blockquote|aside|figure|div)\b[^>]*>[\s\S]*?<\/\1>/iu', $trimmed, $blocks, PREG_OFFSET_CAPTURE);
+        $wrapGap = static function (string $gap) use (&$out): void {
+            $gap = trim($gap);
+            if ($gap === '') {
+                return;
+            }
+            foreach (preg_split('/\R{2,}/u', $gap) ?: [] as $para) {
+                $para = trim($para);
+                if ($para !== '') {
+                    $out[] = preg_match(self::BLOCK_TAG, $para) ? $para : '<p>'.$para.'</p>';
+                }
+            }
+        };
+
+        foreach ($blocks[0] ?? [] as [$blockHtml, $offset]) {
+            if ($offset > $cursor) {
+                $wrapGap(substr($trimmed, $cursor, $offset - $cursor));
+            }
+            $out[] = trim($blockHtml);
+            $cursor = $offset + strlen($blockHtml);
         }
 
-        $out = [];
-        foreach ($parts as $part) {
-            if (preg_match('/^<(?:p|h[1-6]|ul|ol|table|blockquote|aside|figure|div)\b/iu', ltrim($part)) === 1) {
-                $out[] = trim($part);
-
-                continue;
-            }
-
-            foreach (preg_split('/\R{2,}/u', trim($part)) ?: [] as $para) {
-                $para = trim($para);
-                if ($para === '') {
-                    continue;
-                }
-                $out[] = preg_match(self::BLOCK_TAG, $para) ? $para : '<p>'.$para.'</p>';
-            }
+        if ($cursor < strlen($trimmed)) {
+            $wrapGap(substr($trimmed, $cursor));
         }
 
         return implode("\n\n", $out);

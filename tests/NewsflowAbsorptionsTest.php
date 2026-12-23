@@ -50,9 +50,15 @@ class NewsflowAbsorptionsTest extends TestCase
         $this->assertStringNotContainsString('<a href="https://cdn.example.com/a.png"', $assembler->clean($md));
         $this->assertStringContainsString('<a href="https://example.com/ok" rel="noopener">Link</a>', $assembler->clean($md));
 
-        // 单换行紧贴 <h2> 也能包裹裸段落
+        // 单换行紧贴 <h2> 也能包裹裸段落；嵌套 blockquote/aside 不被拆断
         $wrapped = HtmlAssembler::wrapBareParagraphs("<h2>Heading</h2>\nBare line right after heading.\n\n<p>Second.</p>");
         $this->assertStringContainsString('<p>Bare line right after heading.</p>', $wrapped);
+
+        $nested = '<blockquote><p>Quote.</p></blockquote>'."\nMiddle text.\n\n".'<aside class="example"><p>A.</p><p>B.</p></aside>';
+        $wrappedNested = HtmlAssembler::wrapBareParagraphs($nested);
+        $this->assertStringContainsString('<blockquote><p>Quote.</p></blockquote>', $wrappedNested);
+        $this->assertStringContainsString('<p>Middle text.</p>', $wrappedNested);
+        $this->assertStringContainsString('<aside class="example"><p>A.</p><p>B.</p></aside>', $wrappedNested);
 
         // removeNoise & forRewrite
         $dirty = '<div class="newsletter"><p>Subscribe now</p></div><form><input name="x"></form><p class="prose" data-id="1" onclick="alert(1)">Clean article body text that is much longer than the promo banner block <img src="https://cdn.example.com/pixel.gif" alt="p"><img src="https://cdn.example.com/photo.jpg" alt="ok" class="hero" fetchpriority="high"></p>';
@@ -263,5 +269,28 @@ XML;
         // SSE 响应兜底
         $sse = $client->json('static sys', ['k' => 'v'], 500, null, 'metadata');
         $this->assertSame(['title' => 'SSE'], $sse);
+    }
+
+    public function test_extract_model_and_anti_homogenization_prompt_block(): void
+    {
+        $block = \Inova\NovaRewrite\Rules\PromptBlocks::antiHomogenizationBlock();
+        $this->assertSame($block, \Inova\NovaRewrite\Rules\PromptBlocks::antiHomogenizationBlock());
+        $this->assertStringContainsString('That distinction matters', $block);
+        $this->assertStringContainsString('the reported details do not specify', $block);
+
+        config()->set('nova-rewrite.gateway.api_key', 'test-key');
+        config()->set('nova-rewrite.gateway.url', 'https://api.example.com/v1/chat/completions');
+        config()->set('nova-rewrite.gateway.model', 'main-model');
+        config()->set('nova-rewrite.gateway.extract_model', 'fast-extract');
+        config()->set('nova-rewrite.gateway.retry_times', 0);
+
+        Http::fake([
+            'api.example.com/v1/chat/completions' => Http::response([
+                'choices' => [['message' => ['content' => '{"ok":true}']]],
+            ]),
+        ]);
+
+        app(AiClient::class)->json('sys', ['a' => 1], 300, null, 'extraction');
+        Http::assertSent(fn ($req) => ($req->data()['model'] ?? null) === 'fast-extract');
     }
 }
