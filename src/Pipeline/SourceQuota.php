@@ -24,8 +24,8 @@ class SourceQuota
     public function __construct(?int $maxPerSection = null, ?int $maxGlobal = null)
     {
         $cfg = (array) config('nova-rewrite.source_quota', []);
-        $this->maxPerSection = max(1, $maxPerSection ?? (int) ($cfg['max_per_section'] ?? 2));
-        $this->maxGlobal = max($this->maxPerSection, $maxGlobal ?? (int) ($cfg['max_global'] ?? 4));
+        $this->maxPerSection = max(1, $maxPerSection ?? (int) ($cfg['max_per_section'] ?? 1));
+        $this->maxGlobal = max($this->maxPerSection, $maxGlobal ?? (int) ($cfg['max_global'] ?? 2));
     }
 
     /**

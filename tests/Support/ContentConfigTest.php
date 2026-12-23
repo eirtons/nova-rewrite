@@ -49,13 +49,19 @@ class ContentConfigTest extends TestCase
         $this->assertSame(['title' => 'Hello'], $decoded);
     }
 
-    public function test_fast_fill_respects_environment_default_and_db_override(): void
+    public function test_fast_fill_defaults_to_false_in_all_environments_and_respects_db_override(): void
     {
         $cfg = app(ContentConfig::class);
         $this->assertFalse($cfg->fastFill()); // testing 环境默认关
 
         $this->app['env'] = 'local';
-        $this->assertTrue($cfg->fastFill()); // local 环境默认开
+        $this->assertFalse($cfg->fastFill()); // local 环境默认同样关
+
+        config()->set('nova-rewrite.fast_fill', null);
+        $this->assertFalse($cfg->fastFill()); // 即使配置为 null 仍按关闭处理
+
+        $cfg->set('fast_fill', true);
+        $this->assertTrue($cfg->fastFill()); // 后台显式开启优先
 
         $cfg->set('fast_fill', false);
         $this->assertFalse($cfg->fastFill()); // 后台显式关闭优先

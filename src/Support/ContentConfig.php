@@ -121,12 +121,7 @@ class ContentConfig
 
     public function fastFill(): bool
     {
-        $value = $this->get('fast_fill');
-        if ($value === null) {
-            return app()->environment('local');
-        }
-
-        return (bool) $value;
+        return (bool) $this->get('fast_fill', false);
     }
 
     public function dripEnabled(): bool

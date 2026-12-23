@@ -124,10 +124,10 @@ class ContentEngineSettingsPage extends Page implements HasSchemas
                     Grid::make(3)
                         ->visible(fn ($get) => ($get('write_mode') ?? 'normal') === 'normal')
                         ->schema([
-                            TextInput::make('section_daily_cap')->label('单栏每日篇数')
+                            TextInput::make('section_daily_cap')->label('每栏目每日上限')
                                 ->integer()->minValue(1)->maxValue(50)->required()->live(onBlur: true)
-                                ->afterStateUpdated(fn ($state) => $this->saveNumberField('section_daily_cap', 'pace.section_daily_cap', $state, 'integer', 1, 50, '单栏每日篇数已保存'))
-                                ->helperText('每栏每日上限'),
+                                ->afterStateUpdated(fn ($state) => $this->saveNumberField('section_daily_cap', 'pace.section_daily_cap', $state, 'integer', 1, 50, '每栏目每日上限已保存'))
+                                ->helperText('每个栏目每天最多新生成几篇'),
                             TextInput::make('window_start')->label(fn () => $this->formatWindowHourLabel(false, 'UTC'))
                                 ->integer()->minValue(0)->maxValue(23)->required()->live(debounce: 500)
                                 ->afterStateUpdated(fn ($state) => $this->saveWindowHour('window_start', 'pace.window_start', 'pace.window_end', $state, false, '写稿开始小时已保存'))

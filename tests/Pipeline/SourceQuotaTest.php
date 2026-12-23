@@ -7,6 +7,21 @@ use Inova\NovaRewrite\Tests\TestCase;
 
 class SourceQuotaTest extends TestCase
 {
+    public function test_defaults_to_one_per_section_and_two_global(): void
+    {
+        $quota = new SourceQuota();
+        $quota->record('news', ['https://example.com/a?utm_source=rss']);
+
+        // 同栏目已达默认上限 1 次，拒绝
+        $this->assertFalse($quota->canUse('news', 'https://example.com/a/'));
+        // 其他栏目仍可用 1 次（全站 1 < 2）
+        $this->assertTrue($quota->canUse('guides', 'https://example.com/a/'));
+
+        $quota->record('guides', ['https://example.com/a/']);
+        // 全站已达默认上限 2 次，任何栏目都拒绝
+        $this->assertFalse($quota->canUse('reviews', 'https://example.com/a/'));
+    }
+
     public function test_enforces_section_and_global_limits_with_url_normalization(): void
     {
         $quota = new SourceQuota(maxPerSection: 2, maxGlobal: 3);

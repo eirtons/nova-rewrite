@@ -20,8 +20,8 @@
    - 每次修改 `Wordlists` / `PublishGate` 规则必须同步补充防误报单测并评估递增 `Wordlists::RULES_VERSION`；下游升级新增规则后建议先切 `observe` 观察 20–50 篇再切回 `enforce`。
 
 4. **双开关解耦与单源上限**
-   - `drip.enabled`（库存缓释发布）必须与 `paused`（暂停自动写稿）保持完全解耦，支撑纯库存期零 AI 费放稿；`fast_fill`（快速写稿）未在后台覆盖时保持「本地默认开、生产默认关」，且仅跳过节奏/配额限制、**永不跳过质量门禁**。
-   - `SourceQuota`（默认同栏 `2` / 全站 `4`）必须先经 `UrlNormalizer::normalize()` 规范化 URL 再计数，防带追踪参数或尾斜杠差异绕过上限。
+   - `drip.enabled`（库存缓释发布）必须与 `paused`（暂停自动写稿）保持完全解耦，支撑纯库存期零 AI 费放稿；`fast_fill`（快速写稿）未在后台或 `.env` 覆盖时全环境默认关闭（`false`），且仅跳过节奏/配额限制、**永不跳过质量门禁**。
+   - `SourceQuota`（默认同栏 `1` / 全站 `2`）必须先经 `UrlNormalizer::normalize()` 规范化 URL 再计数，防带追踪参数或尾斜杠差异绕过上限。
 
 5. **联调、提交与验收**
    - 本地联调站：`~/novacode/nova-package-demo`（`compose.yaml` bind mount 到容器 `vendor/inova/nova-rewrite`，改包源码容器内实时生效）；测试前跑 `vendor/bin/phpunit` 全绿，不放宽断言。
