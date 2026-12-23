@@ -16,6 +16,7 @@ use Filament\Schemas\Contracts\HasSchemas;
 use Filament\Schemas\Schema;
 use Filament\Support\Icons\Heroicon;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\HtmlString;
 use Inova\NovaRewrite\Pipeline\DripScheduler;
 use Inova\NovaRewrite\Rules\RuleSet;
@@ -43,7 +44,7 @@ class ContentEngineSettingsPage extends Page implements HasSchemas
 
     protected static ?string $slug = 'content-engine-settings';
 
-    protected string $view = 'nova-admin::filament.pages.form-save';
+    protected string $view = 'nova-rewrite::filament.pages.auto-save-settings';
 
     public ?array $data = [];
 
@@ -109,48 +110,56 @@ class ContentEngineSettingsPage extends Page implements HasSchemas
             Section::make('写稿控制')->columns(2)->schema([
                 Toggle::make('auto_write')->label('自动写稿')->onColor('success')->live()
                     ->afterStateUpdated(fn (bool $state) => $this->saveSwitch('paused', ! $state, $state ? '自动写稿已开启' : '自动写稿已暂停'))
-                    ->helperText('按配额自动派发，关闭不影响采集与缓释'),
+                    ->helperText('控制 AI 自动改写；关闭后仍照常采集素材、释放草稿'),
                 Toggle::make('fast_fill')->label('快速写稿')->onColor('warning')->live()
                     ->afterStateUpdated(fn (bool $state) => $this->saveSwitch('fast_fill', $state, $state ? '快速写稿已开启' : '快速写稿已关闭'))
-                    ->helperText('跳过时段与配额限制，门禁不变'),
+                    ->helperText('跳过时间段与配额限制，门禁不变'),
             ]),
             Section::make('节奏与配额')
-                ->description('正常模式按工作窗口与单栏配额均衡发稿；快速写稿模式跳过时段与日额限制')
+                ->description('正常模式按放稿时间段与单栏配额均衡发稿；快速写稿模式跳过时间段与日额限制')
                 ->columns(5)
                 ->schema([
                     TextInput::make('section_daily_cap')->label('单栏每日篇数')
-                        ->integer()->minValue(1)->maxValue(50)->required()
+                        ->integer()->minValue(1)->maxValue(50)->required()->live(onBlur: true)
+                        ->afterStateUpdated(fn ($state) => $this->saveNumberField('section_daily_cap', 'pace.section_daily_cap', $state, 'integer', 1, 50, '单栏每日篇数已保存'))
                         ->helperText('正常模式每栏上限'),
-                    TextInput::make('window_start')->label('开始小时')
-                        ->integer()->minValue(0)->maxValue(23)->required()
-                        ->helperText('0–23（UTC）'),
-                    TextInput::make('window_end')->label('结束小时')
-                        ->integer()->minValue(1)->maxValue(24)->required()
-                        ->helperText('1–24（不含）'),
+                    TextInput::make('window_start')->label(fn () => $this->formatWindowHourLabel(false, 'UTC'))
+                        ->integer()->minValue(0)->maxValue(23)->required()->live(debounce: 500)
+                        ->afterStateUpdated(fn ($state) => $this->saveWindowHour('window_start', 'pace.window_start', 'pace.window_end', $state, false, '写稿开始小时已保存'))
+                        ->helperText(fn ($get) => $this->formatWindowHourHelper($get('window_start'), false, 'UTC')),
+                    TextInput::make('window_end')->label(fn () => $this->formatWindowHourLabel(true, 'UTC'))
+                        ->integer()->minValue(1)->maxValue(24)->required()->live(debounce: 500)
+                        ->afterStateUpdated(fn ($state) => $this->saveWindowHour('window_end', 'pace.window_end', 'pace.window_start', $state, true, '写稿结束小时已保存'))
+                        ->helperText(fn ($get) => $this->formatWindowHourHelper($get('window_end'), true, 'UTC')),
                     TextInput::make('fast_extract_limit')->label('快速抽取/轮')
-                        ->integer()->minValue(1)->maxValue(50)->required()
+                        ->integer()->minValue(1)->maxValue(50)->required()->live(onBlur: true)
+                        ->afterStateUpdated(fn ($state) => $this->saveNumberField('fast_extract_limit', 'pace.fast_extract_limit', $state, 'integer', 1, 50, '快速抽取上限已保存'))
                         ->helperText('单轮抽取事实卡'),
                     TextInput::make('fast_write_limit')->label('快速成稿/轮')
-                        ->integer()->minValue(1)->maxValue(50)->required()
+                        ->integer()->minValue(1)->maxValue(50)->required()->live(onBlur: true)
+                        ->afterStateUpdated(fn ($state) => $this->saveNumberField('fast_write_limit', 'pace.fast_write_limit', $state, 'integer', 1, 50, '快速成稿上限已保存'))
                         ->helperText('单轮连续写稿'),
                 ]),
             Section::make('库存缓释发布')
-                ->description('按工作窗口随机间隔释放草稿，独立于自动写稿（数值改动需保存）')
+                ->description('按放稿时间段随机间隔释放草稿，独立于自动写稿')
                 ->columns(3)
                 ->schema([
                     Toggle::make('drip_enabled')->label('启用库存缓释发布')->onColor('info')->live()
                         ->afterStateUpdated(fn (bool $state) => $this->saveSwitch('drip.enabled', $state, $state ? '库存缓释发布已开启' : '库存缓释发布已关闭'))
                         ->columnSpanFull(),
                     TextInput::make('drip_daily_limit')->label('每日缓释上限')
-                        ->integer()->minValue(1)->maxValue(200)->required()
+                        ->integer()->minValue(1)->maxValue(200)->required()->live(onBlur: true)
+                        ->afterStateUpdated(fn ($state) => $this->saveNumberField('drip_daily_limit', 'drip.daily_limit', $state, 'integer', 1, 200, '每日缓释上限已保存'))
                         ->helperText('与站点每日上限取较小值')
                         ->visible(fn ($get) => (bool) $get('drip_enabled')),
-                    TextInput::make('drip_window_start')->label('开始小时（0-23）')
-                        ->integer()->minValue(0)->maxValue(23)->required()->live(onBlur: true)
+                    TextInput::make('drip_window_start')->label(fn () => $this->formatWindowHourLabel(false))
+                        ->integer()->minValue(0)->maxValue(23)->required()->live(debounce: 500)
+                        ->afterStateUpdated(fn ($state) => $this->saveWindowHour('drip_window_start', 'drip.window_start', 'drip.window_end', $state, false, '缓释开始小时已保存'))
                         ->helperText(fn ($get) => $this->formatWindowHourHelper($get('drip_window_start'), false))
                         ->visible(fn ($get) => (bool) $get('drip_enabled')),
-                    TextInput::make('drip_window_end')->label('结束小时（1-24）')
-                        ->integer()->minValue(1)->maxValue(24)->required()->live(onBlur: true)
+                    TextInput::make('drip_window_end')->label(fn () => $this->formatWindowHourLabel(true))
+                        ->integer()->minValue(1)->maxValue(24)->required()->live(debounce: 500)
+                        ->afterStateUpdated(fn ($state) => $this->saveWindowHour('drip_window_end', 'drip.window_end', 'drip.window_start', $state, true, '缓释结束小时已保存'))
                         ->helperText(fn ($get) => $this->formatWindowHourHelper($get('drip_window_end'), true))
                         ->visible(fn ($get) => (bool) $get('drip_enabled')),
                     Placeholder::make('drip_next_at')
@@ -163,13 +172,17 @@ class ContentEngineSettingsPage extends Page implements HasSchemas
                 ->description('仅影响写正文阶段；抽取/核验固定 0.2，修订固定 0.35')
                 ->columns(4)
                 ->schema([
-                    TextInput::make('gen_temperature')->label('生成温度（创意度）')->numeric()->minValue(0)->maxValue(2)->step(0.05)->required()
+                    TextInput::make('gen_temperature')->label('生成温度（创意度）')->numeric()->minValue(0)->maxValue(1)->step(0.05)->required()->live(onBlur: true)
+                        ->afterStateUpdated(fn ($state) => $this->saveNumberField('gen_temperature', 'gateway.sampling.generation.temperature', $state, 'float', 0, 1, '生成温度已保存'))
                         ->helperText('越低越稳、越高越灵活；建议 0.45–0.65'),
-                    TextInput::make('gen_frequency_penalty')->label('重复惩罚（防复读）')->numeric()->minValue(0)->maxValue(2)->step(0.05)->required()
+                    TextInput::make('gen_frequency_penalty')->label('重复惩罚（防复读）')->numeric()->minValue(0)->maxValue(1)->step(0.05)->required()->live(onBlur: true)
+                        ->afterStateUpdated(fn ($state) => $this->saveNumberField('gen_frequency_penalty', 'gateway.sampling.generation.frequency_penalty', $state, 'float', 0, 1, '重复惩罚已保存'))
                         ->helperText('抑制同篇重复用词，0 为关闭；建议 0.1–0.25'),
-                    TextInput::make('gateway_timeout')->label('请求超时（秒）')->integer()->minValue(15)->maxValue(300)->required()
+                    TextInput::make('gateway_timeout')->label('请求超时（秒）')->integer()->minValue(15)->maxValue(300)->required()->live(onBlur: true)
+                        ->afterStateUpdated(fn ($state) => $this->saveNumberField('gateway_timeout', 'gateway.timeout', $state, 'integer', 15, 300, '请求超时已保存'))
                         ->helperText('单次 AI 接口等待上限'),
-                    TextInput::make('gateway_cooldown_minutes')->label('429 冷却（分钟）')->integer()->minValue(1)->maxValue(120)->required()
+                    TextInput::make('gateway_cooldown_minutes')->label('429 冷却（分钟）')->integer()->minValue(1)->maxValue(120)->required()->live(onBlur: true)
+                        ->afterStateUpdated(fn ($state) => $this->saveNumberField('gateway_cooldown_minutes', 'gateway.cooldown_minutes', $state, 'integer', 1, 120, '429 冷却时长已保存'))
                         ->helperText('触发限流后暂停请求时长'),
                 ]),
             Section::make('门禁模式')->schema([
@@ -178,6 +191,7 @@ class ContentEngineSettingsPage extends Page implements HasSchemas
                         'enforce' => 'enforce（正式拦截）',
                         'observe' => 'observe（观察模式，仅记录不拦截）',
                     ])->selectablePlaceholder(false)->live()->required()
+                    ->afterStateUpdated(fn (?string $state) => $this->saveGateMode($state))
                     ->helperText('升级规则后可先切 observe 观察 20–50 篇再启用拦截'),
                 Placeholder::make('active_rules_list')
                     ->hiddenLabel()
@@ -186,24 +200,44 @@ class ContentEngineSettingsPage extends Page implements HasSchemas
         ]);
     }
 
-    private function formatWindowHourHelper(mixed $rawHour, bool $exclusive): string
+    private function formatWindowHourLabel(bool $exclusive, ?string $tz = null): string
     {
-        $tz = (string) app(ContentConfig::class)->get('drip.timezone', 'America/New_York');
+        $tz ??= (string) app(ContentConfig::class)->get('drip.timezone', 'UTC');
+        $tzLabel = $this->shortTimezone($tz);
+        $prefix = $exclusive ? '结束小时（1-24，' : '开始小时（0-23，';
+
+        return $prefix.$tzLabel.'）';
+    }
+
+    private function shortTimezone(string $tz, ?\Carbon\CarbonInterface $at = null): string
+    {
+        if ($tz === 'Asia/Shanghai') {
+            return '北京时间';
+        }
+
+        $abbr = (string) ($at !== null ? Carbon::instance($at) : Carbon::now($tz))->setTimezone($tz)->format('T');
+
+        return $abbr !== '' ? $abbr : $tz;
+    }
+
+    private function formatWindowHourHelper(mixed $rawHour, bool $exclusive, ?string $tz = null): ?string
+    {
+        $tz ??= (string) app(ContentConfig::class)->get('drip.timezone', 'UTC');
         $suffix = $exclusive ? '（不含）' : '';
 
         if ($tz === 'Asia/Shanghai') {
-            return '北京时间'.$suffix;
+            return $exclusive ? '不含该小时' : null;
         }
 
         $min = $exclusive ? 1 : 0;
         $max = $exclusive ? 24 : 23;
         if (! is_numeric($rawHour)) {
-            return $tz.$suffix;
+            return $exclusive ? '不含该小时' : null;
         }
 
         $hour = (int) $rawHour;
         if ($hour < $min || $hour > $max) {
-            return $tz.$suffix;
+            return $exclusive ? '不含该小时' : null;
         }
 
         $base = Carbon::today($tz);
@@ -214,13 +248,13 @@ class ContentEngineSettingsPage extends Page implements HasSchemas
             default => '',
         };
 
-        return $tz.' · 北京 '.$prefix.$beijing->format('H:i').$suffix;
+        return '北京 '.$prefix.$beijing->format('H:i').$suffix;
     }
 
     private function renderNextDripAt(?\Carbon\CarbonInterface $now = null): HtmlString
     {
         $cfg = app(ContentConfig::class);
-        $tz = (string) $cfg->get('drip.timezone', 'America/New_York');
+        $tz = (string) $cfg->get('drip.timezone', 'UTC');
         $raw = self::$nextDripAtResolver !== null
             ? (self::$nextDripAtResolver)()
             : app(DripScheduler::class)->nextReleaseAt();
@@ -234,10 +268,10 @@ class ContentEngineSettingsPage extends Page implements HasSchemas
                 $nextOpen = $this->nextDripWindowStart($localNow, $start, $end);
                 $label = $this->formatTimeWithBeijing($nextOpen, $tz);
 
-                return new HtmlString('<span style="font-size:13px;color:#475569;font-weight:500;">当前未到放稿窗口，预计 '.e($label).'开启并自动排期</span>');
+                return new HtmlString('<span style="font-size:13px;color:#475569;font-weight:500;">当前未到放稿时间段，预计 '.e($label).'开启并自动排期</span>');
             }
 
-            return new HtmlString('<span style="font-size:13px;color:#6b7280;">已进入放稿窗口，等待下次调度排期（若持续为空，请检查待发草稿或今日上限）</span>');
+            return new HtmlString('<span style="font-size:13px;color:#6b7280;">已进入放稿时间段，等待下次调度排期（若持续为空，请检查待发草稿或今日上限）</span>');
         }
 
         $time = $raw instanceof \Carbon\CarbonInterface
@@ -249,11 +283,13 @@ class ContentEngineSettingsPage extends Page implements HasSchemas
 
     private function formatTimeWithBeijing(Carbon $time, string $tz): string
     {
+        if ($tz === 'Asia/Shanghai') {
+            return $time->format('Y-m-d H:i').' 北京时间';
+        }
+
         $beijing = $time->copy()->setTimezone('Asia/Shanghai')->format('m-d H:i');
 
-        return $tz === 'Asia/Shanghai'
-            ? $time->format('Y-m-d H:i').' ('.$tz.')'
-            : $time->format('Y-m-d H:i').' '.$tz.'（北京时间 '.$beijing.'）';
+        return $time->format('Y-m-d H:i').' '.$this->shortTimezone($tz, $time).'（北京时间 '.$beijing.'）';
     }
 
     private function isInDripWindow(Carbon $now, int $start, int $end): bool
@@ -331,6 +367,108 @@ class ContentEngineSettingsPage extends Page implements HasSchemas
     {
         app(ContentConfig::class)->set($key, $value, 'boolean');
         Notification::make()->title($message)->success()->send();
+    }
+
+    private function saveGateMode(?string $state): void
+    {
+        if (! in_array($state, ['enforce', 'observe'], true)) {
+            return;
+        }
+
+        app(ContentConfig::class)->set('gate_mode', $state, 'string');
+        Notification::make()->title($state === 'observe' ? '已切换为观察模式' : '已切换为正式拦截模式')->success()->send();
+    }
+
+    private function saveWindowHour(
+        string $stateKey,
+        string $configKey,
+        string $pairedConfigKey,
+        mixed $state,
+        bool $exclusive,
+        string $message,
+    ): void {
+        $min = $exclusive ? 1 : 0;
+        $max = $exclusive ? 24 : 23;
+        $field = 'data.'.$stateKey;
+        $cfg = app(ContentConfig::class);
+        $errorMessage = "请输入 {$min}–{$max} 之间的整数";
+
+        $validator = Validator::make([$stateKey => $state], [$stateKey => ['required', 'integer', "min:{$min}", "max:{$max}"]], [
+            "{$stateKey}.required" => $errorMessage,
+            "{$stateKey}.integer" => $errorMessage,
+            "{$stateKey}.min" => $errorMessage,
+            "{$stateKey}.max" => $errorMessage,
+        ]);
+        if ($validator->fails()) {
+            $this->rejectNumberField($stateKey, $field, (int) $cfg->get($configKey, $min), $errorMessage);
+
+            return;
+        }
+
+        $hour = (int) $state;
+        $paired = (int) $cfg->get($pairedConfigKey, $exclusive ? 0 : 24);
+        if (($exclusive && $hour <= $paired) || (! $exclusive && $hour >= $paired)) {
+            $this->rejectNumberField(
+                $stateKey,
+                $field,
+                (int) $cfg->get($configKey, $min),
+                $exclusive ? '结束小时必须大于开始小时' : '开始小时必须小于结束小时',
+            );
+
+            return;
+        }
+
+        $this->resetErrorBag($field);
+        $cfg->set($configKey, $hour, 'integer');
+        Notification::make()->title($message)->success()->send();
+    }
+
+    private function saveNumberField(
+        string $stateKey,
+        string $configKey,
+        mixed $state,
+        string $type,
+        int|float $min,
+        int|float $max,
+        string $message,
+    ): void {
+        $field = 'data.'.$stateKey;
+        $cfg = app(ContentConfig::class);
+        $rules = $type === 'integer'
+            ? ['required', 'integer', "min:{$min}", "max:{$max}"]
+            : ['required', 'numeric', "min:{$min}", "max:{$max}"];
+        $unit = $type === 'integer' ? '整数' : '数字';
+        $errorMessage = "请输入 {$min}–{$max} 之间的{$unit}";
+
+        $validator = Validator::make([$stateKey => $state], [$stateKey => $rules], [
+            "{$stateKey}.required" => $errorMessage,
+            "{$stateKey}.integer" => $errorMessage,
+            "{$stateKey}.numeric" => $errorMessage,
+            "{$stateKey}.min" => $errorMessage,
+            "{$stateKey}.max" => $errorMessage,
+        ]);
+        if ($validator->fails()) {
+            $fallback = $type === 'integer'
+                ? (int) $cfg->get($configKey, $min)
+                : (float) $cfg->get($configKey, $min);
+            $this->rejectNumberField($stateKey, $field, $fallback, $errorMessage);
+
+            return;
+        }
+
+        $this->resetErrorBag($field);
+        $value = $type === 'integer' ? (int) $state : (float) $state;
+        $cfg->set($configKey, $value, $type === 'integer' ? 'integer' : 'string');
+
+        Notification::make()->title($message)->success()->send();
+    }
+
+    private function rejectNumberField(string $stateKey, string $field, int|float $revertValue, string $errorMessage): void
+    {
+        $this->data[$stateKey] = $revertValue;
+        $this->resetErrorBag($field);
+        $this->addError($field, $errorMessage);
+        Notification::make()->title($errorMessage.'，已恢复原值')->warning()->send();
     }
 
     public function save(): void

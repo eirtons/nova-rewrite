@@ -52,7 +52,7 @@ class DripScheduler
 
     public function timezone(): string
     {
-        return (string) $this->config()->get('drip.timezone', 'America/New_York');
+        return (string) $this->config()->get('drip.timezone', 'UTC');
     }
 
     public function due(int $publishedToday, ?int $dailyLimit = null, ?CarbonInterface $now = null): bool

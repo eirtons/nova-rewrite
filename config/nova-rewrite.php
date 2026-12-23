@@ -95,7 +95,7 @@ return [
         'daily_limit' => 12,
         'window_start' => 8,
         'window_end' => 22,
-        'timezone' => 'America/New_York',
+        'timezone' => 'UTC',
     ],
 
     /*

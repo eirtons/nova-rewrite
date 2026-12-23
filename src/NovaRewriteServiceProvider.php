@@ -40,6 +40,8 @@ class NovaRewriteServiceProvider extends ServiceProvider
 
     public function boot(): void
     {
+        $this->loadViewsFrom(__DIR__.'/../resources/views', 'nova-rewrite');
+
         if ($this->app->runningInConsole()) {
             $this->commands([
                 ContentDoctorCommand::class,

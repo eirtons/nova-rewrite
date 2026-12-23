@@ -15,13 +15,14 @@ class DripSchedulerTest extends TestCase
         $drip = app(DripScheduler::class);
         $drip->reset();
 
-        $inWindow = Carbon::create(2026, 12, 22, 10, 0, 0, 'America/New_York');
+        $inWindow = Carbon::create(2026, 12, 22, 10, 0, 0, 'UTC');
         $this->assertFalse($drip->due(0, 12, $inWindow));
 
         // 暂停自动写稿（零 AI 费）但开启库存缓释发布
         $cfg->set('paused', true);
         $cfg->set('drip.enabled', true);
 
+        $this->assertSame('UTC', $drip->timezone());
         $this->assertTrue($drip->due(0, 12, $inWindow));
         $this->assertFalse($drip->due(12, 12, $inWindow));
     }
@@ -36,10 +37,10 @@ class DripSchedulerTest extends TestCase
         $drip = app(DripScheduler::class);
         $drip->reset();
 
-        $beforeWindow = Carbon::create(2026, 12, 22, 6, 30, 0, 'America/New_York');
+        $beforeWindow = Carbon::create(2026, 12, 22, 6, 30, 0, 'UTC');
         $this->assertFalse($drip->due(0, 10, $beforeWindow));
 
-        $now = Carbon::create(2026, 12, 22, 12, 0, 0, 'America/New_York');
+        $now = Carbon::create(2026, 12, 22, 12, 0, 0, 'UTC');
         $nextAt = $drip->markReleased(1, 10, $now);
 
         $this->assertTrue($nextAt->greaterThan($now->copy()->addMinutes(4)));
