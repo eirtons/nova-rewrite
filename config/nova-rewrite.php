@@ -143,6 +143,11 @@ return [
     'extra_prompt_leaks' => [],
     'extra_vague_attributions' => [],
     'extra_meta_outlet_patterns' => [],
+    'extra_first_person_verbs' => [],
+    'extra_placeholder_units' => [],
+
+    // 如站点允许正文保留事实 URL，设为 true 仅跳过 prompt_leak 中的裸 URL 检测
+    'prompt_leak_allow_urls' => false,
 
     // 按规则 ID 禁用个别通用规则（如 ['opening_contrast', 'attribution_density']）
     'disabled_rules' => [],

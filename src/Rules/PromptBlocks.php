@@ -22,9 +22,13 @@ final class PromptBlocks
 TEXT;
     }
 
-    public static function antiHomogenizationBlock(): string
+    public static function antiHomogenizationBlock(bool $allowInternalLinks = false): string
     {
-        return <<<'TEXT'
+        $linkRule = $allowInternalLinks
+            ? 'Never include unverified generic "100%" or raw URLs; keep only verified factual or internal <a href="..."> links.'
+            : 'Never include unverified generic "100%", <a> tags, or raw URLs.';
+
+        return <<<TEXT
 ## Shared Anti-Homogenization, Rhythm & Integrity Rules (Single Source of Truth)
 - Natural opening: Open directly with the concrete event, ruling, finding, or decision. Never start with generic preambles ("In recent years", "A major development", "In the rapidly evolving", "When it comes to") or formulaic contrast openers ("more than just a...", "not just another...", "rather than simply...").
 - Asymmetric rhythm & once-only rule: Vary paragraph lengths naturally (1–5 sentences) and let section lengths follow verified fact density. State each figure, date, definition, or checkpoint ONCE; never repeat the same wording across sections or append a redundant summary section.
@@ -32,7 +36,7 @@ TEXT;
 - Missing-info discipline: Never write meta-commentary on missing source details ("the reported details do not specify", "the available report identifies... but does not...", "it/they do(es) not establish/isolate/quantify/prove", "the cited information describes"). Omit absent secondary details cleanly and state only the verified scope affirmatively.
 - Banned AI clichés & hedging: Forbid "delve", "navigate the landscape", "it remains to be seen", "in conclusion", "game-changer", "groundbreaking", "a testament to", "ever-evolving", "it is worth noting", "it is important to note", "seamlessly", "buckle up", "stay tuned", "only time will tell", "needless to say", "without a doubt", "at the end of the day", "in today's world", "in the realm of", "That distinction matters", "do(es) not, by itself/themselves", "say(s) nothing, by itself/themselves", "there is no basis", "should not be treated as", "is only one part of", "is not a promise that", "The practical question is", and stock comparison clichés ("answer/serve/measure different [...] questions/purposes/things").
 - Banned anonymous attribution & template H2s: Forbid vague attribution ("experts say", "analysts believe", "industry insiders say", "observers note"). Never use generic H2 labels ("The short answer:", "Quick overview:", "What it is:", "Key takeaways:") or stack negative-disclaimer H2s ("X, not Y", "...without confirmation").
-- No prompt leaks or first-person fabrication: Never mention "fact sheet", "data block", "supplied data", "provided data", "supplied here", "provided here", "the input", or "as an AI"; never invent first-person reporting ("we tested", "our reporters", "our team", "I interviewed"). Never include unverified generic "100%", <a> tags, or raw URLs.
+- No prompt leaks or first-person fabrication: Never mention "fact sheet", "data block", "supplied data", "provided data", "supplied here", "provided here", "the input", or "as an AI"; never invent first-person reporting ("we tested", "our reporters", "our team", "I interviewed"). {$linkRule}
 - Follow user JSON constraints on "target_words", "min_words", "max_sections", "recent_titles", "recent_h2_samples", and "avoid_title_patterns" strictly; never echo headings verbatim from "structure" or "recent_h2_samples".
 TEXT;
     }

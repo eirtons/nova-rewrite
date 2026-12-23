@@ -47,7 +47,7 @@ class PublishGate
             }
         }
 
-        if ($rules->isEnabled('placeholder') && preg_match(Wordlists::PLACEHOLDERS, $allText, $match)) {
+        if ($rules->isEnabled('placeholder') && preg_match($rules->placeholderPattern(), $allText, $match)) {
             $issues[] = $this->issue('placeholder', "Remove placeholder or null-value artifact (\"{$match[0]}\").");
         }
 
@@ -56,7 +56,7 @@ class PublishGate
         }
 
         $unquotedBody = TextTools::stripQuotedSpans($allText);
-        if ($rules->isEnabled('first_person') && preg_match(Wordlists::FIRST_PERSON, $unquotedBody, $match)) {
+        if ($rules->isEnabled('first_person') && preg_match($rules->firstPersonPattern(), $unquotedBody, $match)) {
             $issues[] = $this->issue('first_person', "Remove first-person reporting claim (\"{$match[0]}\"); attribute to the named source instead.");
         }
 

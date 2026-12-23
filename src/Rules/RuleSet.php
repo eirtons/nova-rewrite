@@ -29,12 +29,49 @@ class RuleSet
 
     public function promptLeakPattern(): string
     {
+        $base = Wordlists::PROMPT_LEAKS;
+        if ((bool) config('nova-rewrite.prompt_leak_allow_urls', false)) {
+            $base = array_values(array_filter($base, fn ($p) => $p !== 'https?:\/\/'));
+        }
+
         $patterns = array_merge(
-            Wordlists::PROMPT_LEAKS,
+            $base,
             array_filter((array) config('nova-rewrite.extra_prompt_leaks', []))
         );
 
         return '/'.implode('|', $patterns).'/i';
+    }
+
+    public function firstPersonPattern(): string
+    {
+        $extra = array_filter(array_map(
+            fn ($v) => preg_quote(trim((string) $v), '/'),
+            (array) config('nova-rewrite.extra_first_person_verbs', [])
+        ));
+        if ($extra === []) {
+            return Wordlists::FIRST_PERSON;
+        }
+
+        return (string) preg_replace('/\)\s*\\\\b\/i$/', '|'.implode('|', $extra).')\b/i', Wordlists::FIRST_PERSON, 1);
+    }
+
+    public function placeholderPattern(): string
+    {
+        $extra = array_filter(array_map(
+            fn ($u) => trim((string) $u),
+            (array) config('nova-rewrite.extra_placeholder_units', [])
+        ));
+        if ($extra === []) {
+            return Wordlists::PLACEHOLDERS;
+        }
+
+        $safe = array_map(fn ($u) => preg_quote($u, '/'), $extra);
+
+        return str_replace(
+            'hours?|minutes?)',
+            'hours?|minutes?|'.implode('|', $safe).')',
+            Wordlists::PLACEHOLDERS
+        );
     }
 
     public function vagueAttributionPattern(): string

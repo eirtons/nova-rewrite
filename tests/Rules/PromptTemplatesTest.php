@@ -29,6 +29,39 @@ class PromptTemplatesTest extends TestCase
         $this->assertSame(PromptTemplates::writer(), PromptTemplates::writer());
     }
 
+    public function test_anti_homogenization_block_supports_internal_links_option(): void
+    {
+        $strict = \Inova\NovaRewrite\Rules\PromptBlocks::antiHomogenizationBlock();
+        $withLinks = \Inova\NovaRewrite\Rules\PromptBlocks::antiHomogenizationBlock(true);
+
+        $this->assertStringContainsString('<a> tags', $strict);
+        $this->assertStringNotContainsString('<a> tags', $withLinks);
+        $this->assertStringContainsString('verified factual or internal <a href="..."> links', $withLinks);
+        $this->assertSame(1, substr_count($strict, '"provided here"'));
+        $this->assertSame($strict, \Inova\NovaRewrite\Rules\PromptBlocks::antiHomogenizationBlock(false));
+    }
+
+    public function test_ruleset_supports_extra_verbs_units_and_url_allowance(): void
+    {
+        $rules = new \Inova\NovaRewrite\Rules\RuleSet;
+        $this->assertSame(\Inova\NovaRewrite\Rules\Wordlists::FIRST_PERSON, $rules->firstPersonPattern());
+        $this->assertSame(\Inova\NovaRewrite\Rules\Wordlists::PLACEHOLDERS, $rules->placeholderPattern());
+
+        config()->set('nova-rewrite.extra_first_person_verbs', ['assembled', 'slept on']);
+        $this->assertSame(1, preg_match($rules->firstPersonPattern(), 'We assembled the sofa in ten minutes.'));
+        $this->assertSame(1, preg_match($rules->firstPersonPattern(), 'I slept on the mattress for a week.'));
+        $this->assertSame(0, preg_match($rules->firstPersonPattern(), 'The maker assembled the frame.'));
+
+        config()->set('nova-rewrite.extra_placeholder_units', ['inches', 'lbs']);
+        $this->assertSame(1, preg_match($rules->placeholderPattern(), 'Seat depth: None inches.'));
+        $this->assertSame(1, preg_match($rules->placeholderPattern(), 'Weight: null lbs.'));
+
+        $this->assertSame(1, preg_match($rules->promptLeakPattern(), 'See https://example.com for details.'));
+        config()->set('nova-rewrite.prompt_leak_allow_urls', true);
+        $this->assertSame(0, preg_match($rules->promptLeakPattern(), 'See https://example.com for details.'));
+        $this->assertSame(1, preg_match($rules->promptLeakPattern(), 'Based on the supplied facts.'));
+    }
+
     public function test_html_assembler_merges_lead_and_builds_structure_signature(): void
     {
         $assembler = new HtmlAssembler;
