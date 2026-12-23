@@ -449,7 +449,39 @@ class PublishGate
     }
 
     /**
-     * 清理背景事实卡：过滤占位键，限制每项长度 <= 60、最多 5 条。
+     * 软门禁：机械读者套路收尾框检测（近期文章命中 >= $minRecentHits 才触发）。
+     * 重要：仅在写稿/修订闭环调用，严禁挂在终局落库硬门禁。
+     *
+     * @param  iterable<string>  $recentBodies
+     */
+    public static function formulaicCloserIssue(string $body, iterable $recentBodies = [], int $minRecentHits = 2): ?string
+    {
+        $paragraphs = TextTools::paragraphs($body);
+        if ($paragraphs === []) {
+            return null;
+        }
+        $last = trim((string) end($paragraphs));
+        if (! preg_match(Wordlists::FORMULAIC_CLOSER, $last)) {
+            return null;
+        }
+
+        $hits = 0;
+        foreach ($recentBodies as $otherBody) {
+            $otherParas = TextTools::paragraphs((string) $otherBody);
+            if ($otherParas !== [] && preg_match(Wordlists::FORMULAIC_CLOSER, trim((string) end($otherParas)))) {
+                $hits++;
+            }
+        }
+
+        if ($hits >= $minRecentHits) {
+            return 'Replace the stock "For readers/fans/buyers/…" closing paragraph with a concrete verified milestone, condition, or detail from evidence.';
+        }
+
+        return null;
+    }
+
+    /**
+     * 清理背景事实卡：过滤占位键，合并空白、去除末尾句号，限制每项长度 <= 60、最多 5 条。
      *
      * @param  array<string, mixed>  $background
      * @return array<string, string>
@@ -465,7 +497,7 @@ class PublishGate
             if (! is_scalar($value)) {
                 continue;
             }
-            $v = trim((string) $value);
+            $v = rtrim(trim((string) preg_replace('/\s+/', ' ', (string) $value)), '.');
             if ($v === '' || preg_match('/^(?:none|n\/a|unknown|tbd|\.\.\.)$/i', $v) || mb_strlen($v) > $maxLength) {
                 continue;
             }

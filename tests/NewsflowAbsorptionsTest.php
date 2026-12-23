@@ -290,6 +290,17 @@ XML;
             ]),
         ]);
 
+        $this->assertSame(['agency' => 'EPA'], PublishGate::cleanBackground([
+            'agency' => '  EPA.  ',
+            'key' => 'placeholder',
+        ]));
+
+        $this->assertNull(PublishGate::formulaicCloserIssue('<p>Body.</p><p>For readers, the timeline starts Friday.</p>', []));
+        $this->assertNotNull(PublishGate::formulaicCloserIssue(
+            '<p>Body.</p><p>For readers, the timeline starts Friday.</p>',
+            ['<p>A.</p><p>For buyers, prices change next week.</p>', '<p>B.</p><p>For fans, tickets open Monday.</p>']
+        ));
+
         app(AiClient::class)->json('sys', ['a' => 1], 300, null, 'extraction');
         Http::assertSent(fn ($req) => ($req->data()['model'] ?? null) === 'fast-extract');
     }

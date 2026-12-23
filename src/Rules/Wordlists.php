@@ -146,6 +146,9 @@ final class Wordlists
 
     public const NEGATIVE_H2 = '/,\s*not\s+\w|\b(?:is|are)\s+not\s+(?:a|an|the)?\s*\w|\b(?:without|no|unconfirmed)\b|\bnot\s+just\b/i';
 
+    /** 机械读者套路收尾框（供写稿/修订软门禁调用，绝不挂落库硬门禁） */
+    public const FORMULAIC_CLOSER = '/^For\s+(?:[a-z]+\s+)?(?:fans|supporters|clubs|managers|coaches|readers|followers|players|teams|buyers|drivers|owners|homeowners|investors|users|consumers|businesses|operators)\b/i';
+
     /** 克制版报道动词：避开裸 report/state/note，防 solid-state / United States 误杀 */
     public const ATTRIBUTION_VERBS = '/\b(?:reports|reported|says|said|stated|notes|noted|according to)\b/i';
 
