@@ -30,6 +30,16 @@ class DripScheduler
         return max(0, (int) $this->config()->get('drip.daily_limit', 12));
     }
 
+    /** 计算有效缓释日上限：传入站点每日最大文章数时，严格取两者较小值。 */
+    public function effectiveDailyLimit(?int $siteDailyLimit = null): int
+    {
+        $dripLimit = $this->dailyLimit();
+
+        return $siteDailyLimit === null
+            ? $dripLimit
+            : max(0, min($siteDailyLimit, $dripLimit));
+    }
+
     public function windowStart(): int
     {
         return max(0, min(23, (int) $this->config()->get('drip.window_start', 8)));

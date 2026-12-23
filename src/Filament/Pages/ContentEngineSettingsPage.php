@@ -3,6 +3,7 @@
 namespace Inova\NovaRewrite\Filament\Pages;
 
 use BackedEnum;
+use Closure;
 use Filament\Forms\Components\Placeholder;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\TextInput;
@@ -14,7 +15,9 @@ use Filament\Schemas\Concerns\InteractsWithSchemas;
 use Filament\Schemas\Contracts\HasSchemas;
 use Filament\Schemas\Schema;
 use Filament\Support\Icons\Heroicon;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\HtmlString;
+use Inova\NovaRewrite\Pipeline\DripScheduler;
 use Inova\NovaRewrite\Rules\RuleSet;
 use Inova\NovaRewrite\Rules\Wordlists;
 use Inova\NovaRewrite\Support\ContentConfig;
@@ -43,6 +46,14 @@ class ContentEngineSettingsPage extends Page implements HasSchemas
     protected string $view = 'nova-admin::filament.pages.form-save';
 
     public ?array $data = [];
+
+    private static ?Closure $nextDripAtResolver = null;
+
+    /** 注册宿主自定义“下次预计放稿时刻”查询器（返回 CarbonInterface|string|null）。 */
+    public static function resolveNextDripAtUsing(?Closure $resolver): void
+    {
+        self::$nextDripAtResolver = $resolver;
+    }
 
     public static function getNavigationBadge(): ?string
     {
@@ -132,13 +143,21 @@ class ContentEngineSettingsPage extends Page implements HasSchemas
                         ->columnSpanFull(),
                     TextInput::make('drip_daily_limit')->label('每日缓释上限')
                         ->integer()->minValue(1)->maxValue(200)->required()
+                        ->helperText('与站点每日最大文章数取较小值，修改后点保存')
                         ->visible(fn ($get) => (bool) $get('drip_enabled')),
                     TextInput::make('drip_window_start')->label('开始小时（0-23）')
                         ->integer()->minValue(0)->maxValue(23)->required()
+                        ->helperText(fn () => '当前时区：'.(string) app(ContentConfig::class)->get('drip.timezone', 'America/New_York').'（仅限当日窗口，需保存）')
                         ->visible(fn ($get) => (bool) $get('drip_enabled')),
                     TextInput::make('drip_window_end')->label('结束小时（1-24）')
                         ->integer()->minValue(1)->maxValue(24)->required()
+                        ->helperText(fn () => '当前时区：'.(string) app(ContentConfig::class)->get('drip.timezone', 'America/New_York').'（不含该小时，需保存）')
                         ->visible(fn ($get) => (bool) $get('drip_enabled')),
+                    Placeholder::make('drip_next_at')
+                        ->hiddenLabel()
+                        ->columnSpanFull()
+                        ->visible(fn ($get) => (bool) $get('drip_enabled'))
+                        ->content(fn () => $this->renderNextDripAt()),
                 ]),
             Section::make('采样与超时')
                 ->description('仅影响写正文阶段；抽取/核验固定 0.2，修订固定 0.35')
@@ -165,6 +184,29 @@ class ContentEngineSettingsPage extends Page implements HasSchemas
                     ->content(fn ($get) => $this->renderRulesList((string) ($get('gate_mode') ?? 'enforce'))),
             ]),
         ]);
+    }
+
+    private function renderNextDripAt(): HtmlString
+    {
+        $cfg = app(ContentConfig::class);
+        $tz = (string) $cfg->get('drip.timezone', 'America/New_York');
+        $raw = self::$nextDripAtResolver !== null
+            ? (self::$nextDripAtResolver)()
+            : app(DripScheduler::class)->nextReleaseAt();
+
+        if ($raw === null || $raw === '') {
+            return new HtmlString('<span style="font-size:13px;color:#6b7280;">下次预计放稿：暂无排期（未进入窗口、无待发草稿或今日已达上限）</span>');
+        }
+
+        $time = $raw instanceof \Carbon\CarbonInterface
+            ? Carbon::instance($raw)->setTimezone($tz)
+            : Carbon::parse((string) $raw)->setTimezone($tz);
+        $beijing = $time->copy()->setTimezone('Asia/Shanghai')->format('m-d H:i');
+        $label = $tz === 'Asia/Shanghai'
+            ? $time->format('Y-m-d H:i').' ('.$tz.')'
+            : $time->format('Y-m-d H:i').' '.$tz.'（北京时间 '.$beijing.'）';
+
+        return new HtmlString('<span style="font-size:13px;color:#0369a1;font-weight:500;">下次预计放稿：'.e($label).'</span>');
     }
 
     private function renderRulesList(string $mode): HtmlString

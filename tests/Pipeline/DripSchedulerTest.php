@@ -46,4 +46,16 @@ class DripSchedulerTest extends TestCase
         $this->assertFalse($drip->due(1, 10, $now->copy()->addMinute()));
         $this->assertTrue($drip->due(1, 10, $nextAt));
     }
+
+    public function test_effective_daily_limit_takes_minimum_with_site_limit(): void
+    {
+        $cfg = app(ContentConfig::class);
+        $cfg->set('drip.daily_limit', 12, 'integer');
+
+        $drip = app(DripScheduler::class);
+        $this->assertSame(12, $drip->effectiveDailyLimit(null));
+        $this->assertSame(8, $drip->effectiveDailyLimit(8));
+        $this->assertSame(12, $drip->effectiveDailyLimit(18));
+        $this->assertSame(0, $drip->effectiveDailyLimit(0));
+    }
 }
