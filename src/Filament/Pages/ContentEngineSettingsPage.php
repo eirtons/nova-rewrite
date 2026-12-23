@@ -135,7 +135,7 @@ class ContentEngineSettingsPage extends Page implements HasSchemas
                         ->helperText('单轮连续写稿'),
                 ]),
             Section::make('库存缓释发布')
-                ->description('按工作窗口随机间隔释放草稿，独立于自动写稿')
+                ->description('按工作窗口随机间隔释放草稿，独立于自动写稿（数值改动需保存）')
                 ->columns(3)
                 ->schema([
                     Toggle::make('drip_enabled')->label('启用库存缓释发布')->onColor('info')->live()
@@ -143,15 +143,15 @@ class ContentEngineSettingsPage extends Page implements HasSchemas
                         ->columnSpanFull(),
                     TextInput::make('drip_daily_limit')->label('每日缓释上限')
                         ->integer()->minValue(1)->maxValue(200)->required()
-                        ->helperText('与站点每日最大文章数取较小值，修改后点保存')
+                        ->helperText('与站点每日上限取较小值')
                         ->visible(fn ($get) => (bool) $get('drip_enabled')),
                     TextInput::make('drip_window_start')->label('开始小时（0-23）')
-                        ->integer()->minValue(0)->maxValue(23)->required()
-                        ->helperText(fn () => '当前时区：'.(string) app(ContentConfig::class)->get('drip.timezone', 'America/New_York').'（仅限当日窗口，需保存）')
+                        ->integer()->minValue(0)->maxValue(23)->required()->live(onBlur: true)
+                        ->helperText(fn ($get) => $this->formatWindowHourHelper($get('drip_window_start'), false))
                         ->visible(fn ($get) => (bool) $get('drip_enabled')),
                     TextInput::make('drip_window_end')->label('结束小时（1-24）')
-                        ->integer()->minValue(1)->maxValue(24)->required()
-                        ->helperText(fn () => '当前时区：'.(string) app(ContentConfig::class)->get('drip.timezone', 'America/New_York').'（不含该小时，需保存）')
+                        ->integer()->minValue(1)->maxValue(24)->required()->live(onBlur: true)
+                        ->helperText(fn ($get) => $this->formatWindowHourHelper($get('drip_window_end'), true))
                         ->visible(fn ($get) => (bool) $get('drip_enabled')),
                     Placeholder::make('drip_next_at')
                         ->hiddenLabel()
@@ -186,7 +186,38 @@ class ContentEngineSettingsPage extends Page implements HasSchemas
         ]);
     }
 
-    private function renderNextDripAt(): HtmlString
+    private function formatWindowHourHelper(mixed $rawHour, bool $exclusive): string
+    {
+        $tz = (string) app(ContentConfig::class)->get('drip.timezone', 'America/New_York');
+        $suffix = $exclusive ? '（不含）' : '';
+
+        if ($tz === 'Asia/Shanghai') {
+            return '北京时间'.$suffix;
+        }
+
+        $min = $exclusive ? 1 : 0;
+        $max = $exclusive ? 24 : 23;
+        if (! is_numeric($rawHour)) {
+            return $tz.$suffix;
+        }
+
+        $hour = (int) $rawHour;
+        if ($hour < $min || $hour > $max) {
+            return $tz.$suffix;
+        }
+
+        $base = Carbon::today($tz);
+        $beijing = $base->copy()->addHours($hour)->setTimezone('Asia/Shanghai');
+        $prefix = match (true) {
+            $beijing->toDateString() > $base->toDateString() => '次日 ',
+            $beijing->toDateString() < $base->toDateString() => '前一日 ',
+            default => '',
+        };
+
+        return $tz.' · 北京 '.$prefix.$beijing->format('H:i').$suffix;
+    }
+
+    private function renderNextDripAt(?\Carbon\CarbonInterface $now = null): HtmlString
     {
         $cfg = app(ContentConfig::class);
         $tz = (string) $cfg->get('drip.timezone', 'America/New_York');
@@ -195,18 +226,56 @@ class ContentEngineSettingsPage extends Page implements HasSchemas
             : app(DripScheduler::class)->nextReleaseAt();
 
         if ($raw === null || $raw === '') {
-            return new HtmlString('<span style="font-size:13px;color:#6b7280;">下次预计放稿：暂无排期（未进入窗口、无待发草稿或今日已达上限）</span>');
+            $localNow = ($now !== null ? Carbon::instance($now) : Carbon::now($tz))->setTimezone($tz);
+            $start = max(0, min(23, (int) $cfg->get('drip.window_start', 8)));
+            $end = max(1, min(24, (int) $cfg->get('drip.window_end', 22)));
+
+            if (! $this->isInDripWindow($localNow, $start, $end)) {
+                $nextOpen = $this->nextDripWindowStart($localNow, $start, $end);
+                $label = $this->formatTimeWithBeijing($nextOpen, $tz);
+
+                return new HtmlString('<span style="font-size:13px;color:#475569;font-weight:500;">当前未到放稿窗口，预计 '.e($label).'开启并自动排期</span>');
+            }
+
+            return new HtmlString('<span style="font-size:13px;color:#6b7280;">已进入放稿窗口，等待下次调度排期（若持续为空，请检查待发草稿或今日上限）</span>');
         }
 
         $time = $raw instanceof \Carbon\CarbonInterface
             ? Carbon::instance($raw)->setTimezone($tz)
             : Carbon::parse((string) $raw)->setTimezone($tz);
+
+        return new HtmlString('<span style="font-size:13px;color:#0369a1;font-weight:500;">下次预计放稿：'.e($this->formatTimeWithBeijing($time, $tz)).'</span>');
+    }
+
+    private function formatTimeWithBeijing(Carbon $time, string $tz): string
+    {
         $beijing = $time->copy()->setTimezone('Asia/Shanghai')->format('m-d H:i');
-        $label = $tz === 'Asia/Shanghai'
+
+        return $tz === 'Asia/Shanghai'
             ? $time->format('Y-m-d H:i').' ('.$tz.')'
             : $time->format('Y-m-d H:i').' '.$tz.'（北京时间 '.$beijing.'）';
+    }
 
-        return new HtmlString('<span style="font-size:13px;color:#0369a1;font-weight:500;">下次预计放稿：'.e($label).'</span>');
+    private function isInDripWindow(Carbon $now, int $start, int $end): bool
+    {
+        $hour = (int) $now->format('G');
+        if ($start === $end) {
+            return true;
+        }
+
+        return $start < $end
+            ? ($hour >= $start && $hour < $end)
+            : ($hour >= $start || $hour < $end);
+    }
+
+    private function nextDripWindowStart(Carbon $now, int $start, int $end): Carbon
+    {
+        $todayStart = $now->copy()->startOfDay()->addHours($start);
+        if ($start < $end && (int) $now->format('G') >= $end) {
+            return $todayStart->addDay();
+        }
+
+        return $todayStart;
     }
 
     private function renderRulesList(string $mode): HtmlString
