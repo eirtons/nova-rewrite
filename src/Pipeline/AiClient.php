@@ -119,21 +119,60 @@ class AiClient
     }
 
     /**
-     * 容错解析 JSON 对象：剥离首尾代码块，必要时截取最外层 {...}。
+     * 容错解析 JSON 对象：剥离首尾代码块与非法控制字符，修复尾逗号，必要时截取最外层 {...}。
+     * 失败时带上 json_last_error_msg() 与长度诊断，便于快速定位模型畸形输出。
      *
      * @return array<string, mixed>
      */
     public static function decodeJsonObject(string $text): array
     {
-        $cleaned = preg_replace('/^```[a-z]*\s*|\s*```$/i', '', trim($text));
-        $data = json_decode((string) $cleaned, true);
-        if (! is_array($data) && preg_match('/\{.*\}/s', (string) $cleaned, $m)) {
-            $data = json_decode($m[0], true);
+        $cleaned = trim((string) preg_replace('/^```[a-z]*\s*|\s*```$/i', '', trim($text)));
+        $cleaned = (string) preg_replace('/[\x00-\x08\x0B\x0C\x0E-\x1F]/', '', $cleaned);
+
+        $tryDecode = static function (string $json): ?array {
+            $data = json_decode($json, true);
+            if (is_array($data)) {
+                return $data;
+            }
+            // 移除对象/数组闭合前的尾逗号（常见模型 JSON 小毛病）
+            $noTrailing = (string) preg_replace('/,\s*([}\]])/', '$1', $json);
+            if ($noTrailing !== $json) {
+                $data = json_decode($noTrailing, true);
+                if (is_array($data)) {
+                    return $data;
+                }
+            }
+
+            return null;
+        };
+
+        if (($data = $tryDecode($cleaned)) !== null) {
+            return $data;
         }
 
-        throw_unless(is_array($data), RuntimeException::class, 'AI 返回的不是合法 JSON：'.Str::limit((string) $cleaned, 200));
+        if (preg_match('/\{.*\}/s', $cleaned, $m) && ($data = $tryDecode($m[0])) !== null) {
+            return $data;
+        }
 
-        return $data;
+        // 兜底：若存在裸换行/制表符落在 JSON 字符串字面量内（CTRL_CHAR），转义后再试一次
+        if (json_last_error() === JSON_ERROR_CTRL_CHAR) {
+            $escaped = str_replace(["\r\n", "\r", "\n", "\t"], ['\\n', '\\n', '\\n', '\\t'], $m[0] ?? $cleaned);
+            if (($data = $tryDecode($escaped)) !== null) {
+                return $data;
+            }
+        }
+
+        $reason = json_last_error_msg();
+        $len = mb_strlen($cleaned);
+        $tail = mb_substr($cleaned, max(0, $len - 120));
+
+        throw new RuntimeException(sprintf(
+            'AI 返回的不是合法 JSON（%s, len=%d）：%s … %s',
+            $reason,
+            $len,
+            Str::limit($cleaned, 160),
+            $tail
+        ));
     }
 
     /** 容错提取字符串字段，防模型偶发把标量返回成数组导致类型错误 */

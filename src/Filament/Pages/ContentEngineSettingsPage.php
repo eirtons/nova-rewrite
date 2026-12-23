@@ -75,6 +75,11 @@ class ContentEngineSettingsPage extends Page implements HasSchemas
         $this->form->fill([
             'auto_write' => ! $cfg->paused(),
             'fast_fill' => $cfg->fastFill(),
+            'section_daily_cap' => (int) $cfg->get('pace.section_daily_cap', 1),
+            'window_start' => (int) $cfg->get('pace.window_start', 6),
+            'window_end' => (int) $cfg->get('pace.window_end', 23),
+            'fast_extract_limit' => (int) $cfg->get('pace.fast_extract_limit', 6),
+            'fast_write_limit' => (int) $cfg->get('pace.fast_write_limit', 3),
             'drip_enabled' => $cfg->dripEnabled(),
             'drip_daily_limit' => (int) $cfg->get('drip.daily_limit', 12),
             'drip_window_start' => (int) $cfg->get('drip.window_start', 8),
@@ -98,6 +103,26 @@ class ContentEngineSettingsPage extends Page implements HasSchemas
                     ->afterStateUpdated(fn (bool $state) => $this->saveSwitch('fast_fill', $state, $state ? '快速写稿已开启' : '快速写稿已关闭'))
                     ->helperText('跳过时段与配额限制，门禁不变'),
             ]),
+            Section::make('节奏与配额')
+                ->description('正常模式按工作窗口与单栏配额均衡发稿；快速写稿模式跳过时段与日额限制')
+                ->columns(5)
+                ->schema([
+                    TextInput::make('section_daily_cap')->label('单栏每日篇数')
+                        ->integer()->minValue(1)->maxValue(50)->required()
+                        ->helperText('正常模式每栏上限'),
+                    TextInput::make('window_start')->label('开始小时')
+                        ->integer()->minValue(0)->maxValue(23)->required()
+                        ->helperText('0–23（UTC）'),
+                    TextInput::make('window_end')->label('结束小时')
+                        ->integer()->minValue(1)->maxValue(24)->required()
+                        ->helperText('1–24（不含）'),
+                    TextInput::make('fast_extract_limit')->label('快速抽取/轮')
+                        ->integer()->minValue(1)->maxValue(50)->required()
+                        ->helperText('单轮抽取事实卡'),
+                    TextInput::make('fast_write_limit')->label('快速成稿/轮')
+                        ->integer()->minValue(1)->maxValue(50)->required()
+                        ->helperText('单轮连续写稿'),
+                ]),
             Section::make('库存缓释发布')
                 ->description('按工作窗口随机间隔释放草稿，独立于自动写稿')
                 ->columns(3)
@@ -136,7 +161,7 @@ class ContentEngineSettingsPage extends Page implements HasSchemas
                     ])->selectablePlaceholder(false)->live()->required()
                     ->helperText('升级规则后可先切 observe 观察 20–50 篇再启用拦截'),
                 Placeholder::make('active_rules_list')
-                    ->label('')
+                    ->hiddenLabel()
                     ->content(fn ($get) => $this->renderRulesList((string) ($get('gate_mode') ?? 'enforce'))),
             ]),
         ]);
@@ -204,6 +229,11 @@ class ContentEngineSettingsPage extends Page implements HasSchemas
 
         $cfg->set('paused', ! (bool) $state['auto_write'], 'boolean');
         $cfg->set('fast_fill', (bool) $state['fast_fill'], 'boolean');
+        $cfg->set('pace.section_daily_cap', (int) $state['section_daily_cap'], 'integer');
+        $cfg->set('pace.window_start', (int) $state['window_start'], 'integer');
+        $cfg->set('pace.window_end', (int) $state['window_end'], 'integer');
+        $cfg->set('pace.fast_extract_limit', (int) $state['fast_extract_limit'], 'integer');
+        $cfg->set('pace.fast_write_limit', (int) $state['fast_write_limit'], 'integer');
         $cfg->set('drip.enabled', (bool) $state['drip_enabled'], 'boolean');
         if (array_key_exists('drip_daily_limit', $state)) {
             $cfg->set('drip.daily_limit', (int) $state['drip_daily_limit'], 'integer');

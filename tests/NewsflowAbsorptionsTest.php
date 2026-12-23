@@ -301,6 +301,10 @@ XML;
             ['<p>A.</p><p>For buyers, prices change next week.</p>', '<p>B.</p><p>For fans, tickets open Monday.</p>']
         ));
 
+        // JSON 容错：尾逗号、非法控制字符、裸换行
+        $this->assertSame(['a' => 1, 'b' => [2]], AiClient::decodeJsonObject("{\"a\":1,\"b\":[2,],}\x07"));
+        $this->assertSame(['title' => "Line1\nLine2"], AiClient::decodeJsonObject("{\"title\":\"Line1\nLine2\"}"));
+
         app(AiClient::class)->json('sys', ['a' => 1], 300, null, 'extraction');
         Http::assertSent(fn ($req) => ($req->data()['model'] ?? null) === 'fast-extract');
     }
