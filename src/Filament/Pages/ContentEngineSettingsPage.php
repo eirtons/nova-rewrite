@@ -8,8 +8,10 @@ use Filament\Forms\Components\Placeholder;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\TextInput;
 use Filament\Forms\Components\Toggle;
+use Filament\Forms\Components\ViewField;
 use Filament\Notifications\Notification;
 use Filament\Pages\Page;
+use Filament\Schemas\Components\Grid;
 use Filament\Schemas\Components\Section;
 use Filament\Schemas\Concerns\InteractsWithSchemas;
 use Filament\Schemas\Contracts\HasSchemas;
@@ -85,8 +87,11 @@ class ContentEngineSettingsPage extends Page implements HasSchemas
         $cfg = app(ContentConfig::class);
 
         $this->form->fill([
-            'auto_write' => ! $cfg->paused(),
-            'fast_fill' => $cfg->fastFill(),
+            'write_mode' => match (true) {
+                $cfg->paused() => 'paused',
+                $cfg->fastFill() => 'fast',
+                default => 'normal',
+            },
             'section_daily_cap' => (int) $cfg->get('pace.section_daily_cap', 1),
             'window_start' => (int) $cfg->get('pace.window_start', 6),
             'window_end' => (int) $cfg->get('pace.window_end', 23),
@@ -107,41 +112,46 @@ class ContentEngineSettingsPage extends Page implements HasSchemas
     public function form(Schema $schema): Schema
     {
         return $schema->statePath('data')->components([
-            Section::make('写稿控制')->columns(2)->schema([
-                Toggle::make('auto_write')->label('自动写稿')->onColor('success')->live()
-                    ->afterStateUpdated(fn (bool $state) => $this->saveSwitch('paused', ! $state, $state ? '自动写稿已开启' : '自动写稿已暂停'))
-                    ->helperText('控制 AI 自动改写；关闭后仍照常采集素材、释放草稿'),
-                Toggle::make('fast_fill')->label('快速写稿')->onColor('warning')->live()
-                    ->afterStateUpdated(fn (bool $state) => $this->saveSwitch('fast_fill', $state, $state ? '快速写稿已开启' : '快速写稿已关闭'))
-                    ->helperText('跳过时间段与配额限制，门禁不变'),
-            ]),
-            Section::make('节奏与配额')
-                ->description('正常模式按放稿时间段与单栏配额均衡发稿；快速写稿模式跳过时间段与日额限制')
-                ->columns(5)
+            Section::make('文章生成')
+                ->description('控制自动采集与 AI 改写')
                 ->schema([
-                    TextInput::make('section_daily_cap')->label('单栏每日篇数')
-                        ->integer()->minValue(1)->maxValue(50)->required()->live(onBlur: true)
-                        ->afterStateUpdated(fn ($state) => $this->saveNumberField('section_daily_cap', 'pace.section_daily_cap', $state, 'integer', 1, 50, '单栏每日篇数已保存'))
-                        ->helperText('正常模式每栏上限'),
-                    TextInput::make('window_start')->label(fn () => $this->formatWindowHourLabel(false, 'UTC'))
-                        ->integer()->minValue(0)->maxValue(23)->required()->live(debounce: 500)
-                        ->afterStateUpdated(fn ($state) => $this->saveWindowHour('window_start', 'pace.window_start', 'pace.window_end', $state, false, '写稿开始小时已保存'))
-                        ->helperText(fn ($get) => $this->formatWindowHourHelper($get('window_start'), false, 'UTC')),
-                    TextInput::make('window_end')->label(fn () => $this->formatWindowHourLabel(true, 'UTC'))
-                        ->integer()->minValue(1)->maxValue(24)->required()->live(debounce: 500)
-                        ->afterStateUpdated(fn ($state) => $this->saveWindowHour('window_end', 'pace.window_end', 'pace.window_start', $state, true, '写稿结束小时已保存'))
-                        ->helperText(fn ($get) => $this->formatWindowHourHelper($get('window_end'), true, 'UTC')),
-                    TextInput::make('fast_extract_limit')->label('快速抽取/轮')
-                        ->integer()->minValue(1)->maxValue(50)->required()->live(onBlur: true)
-                        ->afterStateUpdated(fn ($state) => $this->saveNumberField('fast_extract_limit', 'pace.fast_extract_limit', $state, 'integer', 1, 50, '快速抽取上限已保存'))
-                        ->helperText('单轮抽取事实卡'),
-                    TextInput::make('fast_write_limit')->label('快速成稿/轮')
-                        ->integer()->minValue(1)->maxValue(50)->required()->live(onBlur: true)
-                        ->afterStateUpdated(fn ($state) => $this->saveNumberField('fast_write_limit', 'pace.fast_write_limit', $state, 'integer', 1, 50, '快速成稿上限已保存'))
-                        ->helperText('单轮连续写稿'),
+                    ViewField::make('write_mode')
+                        ->view('nova-rewrite::filament.forms.write-mode-cards')
+                        ->hiddenLabel()
+                        ->required()
+                        ->live()
+                        ->afterStateUpdated(fn (?string $state) => $this->saveWriteMode($state)),
+                    Grid::make(3)
+                        ->visible(fn ($get) => ($get('write_mode') ?? 'normal') === 'normal')
+                        ->schema([
+                            TextInput::make('section_daily_cap')->label('单栏每日篇数')
+                                ->integer()->minValue(1)->maxValue(50)->required()->live(onBlur: true)
+                                ->afterStateUpdated(fn ($state) => $this->saveNumberField('section_daily_cap', 'pace.section_daily_cap', $state, 'integer', 1, 50, '单栏每日篇数已保存'))
+                                ->helperText('每栏每日上限'),
+                            TextInput::make('window_start')->label(fn () => $this->formatWindowHourLabel(false, 'UTC'))
+                                ->integer()->minValue(0)->maxValue(23)->required()->live(debounce: 500)
+                                ->afterStateUpdated(fn ($state) => $this->saveWindowHour('window_start', 'pace.window_start', 'pace.window_end', $state, false, '写稿开始小时已保存'))
+                                ->helperText(fn ($get) => $this->formatWindowHourHelper($get('window_start'), false, 'UTC')),
+                            TextInput::make('window_end')->label(fn () => $this->formatWindowHourLabel(true, 'UTC'))
+                                ->integer()->minValue(1)->maxValue(24)->required()->live(debounce: 500)
+                                ->afterStateUpdated(fn ($state) => $this->saveWindowHour('window_end', 'pace.window_end', 'pace.window_start', $state, true, '写稿结束小时已保存'))
+                                ->helperText(fn ($get) => $this->formatWindowHourHelper($get('window_end'), true, 'UTC')),
+                        ]),
+                    Grid::make(2)
+                        ->visible(fn ($get) => ($get('write_mode') ?? 'normal') === 'fast')
+                        ->schema([
+                            TextInput::make('fast_extract_limit')->label('快速抽取/轮')
+                                ->integer()->minValue(1)->maxValue(50)->required()->live(onBlur: true)
+                                ->afterStateUpdated(fn ($state) => $this->saveNumberField('fast_extract_limit', 'pace.fast_extract_limit', $state, 'integer', 1, 50, '快速抽取上限已保存'))
+                                ->helperText('单轮抽取事实卡'),
+                            TextInput::make('fast_write_limit')->label('快速成稿/轮')
+                                ->integer()->minValue(1)->maxValue(50)->required()->live(onBlur: true)
+                                ->afterStateUpdated(fn ($state) => $this->saveNumberField('fast_write_limit', 'pace.fast_write_limit', $state, 'integer', 1, 50, '快速成稿上限已保存'))
+                                ->helperText('单轮连续写稿'),
+                        ]),
                 ]),
             Section::make('库存缓释发布')
-                ->description('按放稿时间段随机间隔释放草稿，独立于自动写稿')
+                ->description('按时间段随机间隔公开已有草稿（不调 AI）')
                 ->columns(3)
                 ->schema([
                     Toggle::make('drip_enabled')->label('启用库存缓释发布')->onColor('info')->live()
@@ -363,6 +373,25 @@ class ContentEngineSettingsPage extends Page implements HasSchemas
         );
     }
 
+    private function saveWriteMode(?string $mode): void
+    {
+        $cfg = app(ContentConfig::class);
+        [$paused, $fastFill, $message] = match ($mode) {
+            'paused' => [true, false, '已切换为暂停（停止采集与 AI 改写）'],
+            'fast' => [false, true, '已切换为快速模式'],
+            'normal' => [false, false, '已切换为正常模式'],
+            default => [null, null, null],
+        };
+
+        if ($paused === null) {
+            return;
+        }
+
+        $cfg->set('paused', $paused, 'boolean');
+        $cfg->set('fast_fill', $fastFill, 'boolean');
+        Notification::make()->title($message)->success()->send();
+    }
+
     private function saveSwitch(string $key, bool $value, string $message): void
     {
         app(ContentConfig::class)->set($key, $value, 'boolean');
@@ -476,8 +505,14 @@ class ContentEngineSettingsPage extends Page implements HasSchemas
         $state = $this->form->getState();
         $cfg = app(ContentConfig::class);
 
-        $cfg->set('paused', ! (bool) $state['auto_write'], 'boolean');
-        $cfg->set('fast_fill', (bool) $state['fast_fill'], 'boolean');
+        if (array_key_exists('write_mode', $state)) {
+            $mode = (string) $state['write_mode'];
+            $cfg->set('paused', $mode === 'paused', 'boolean');
+            $cfg->set('fast_fill', $mode === 'fast', 'boolean');
+        } else {
+            $cfg->set('paused', ! (bool) ($state['auto_write'] ?? true), 'boolean');
+            $cfg->set('fast_fill', (bool) ($state['fast_fill'] ?? false), 'boolean');
+        }
         $cfg->set('pace.section_daily_cap', (int) $state['section_daily_cap'], 'integer');
         $cfg->set('pace.window_start', (int) $state['window_start'], 'integer');
         $cfg->set('pace.window_end', (int) $state['window_end'], 'integer');

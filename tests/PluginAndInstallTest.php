@@ -142,5 +142,19 @@ class PluginAndInstallTest extends TestCase
         $this->assertSame('observe', $cfg->gateMode());
         $saveGateMode->invoke($page, 'invalid');
         $this->assertSame('observe', $cfg->gateMode());
+
+        $saveWriteMode = new \ReflectionMethod($page, 'saveWriteMode');
+        $saveWriteMode->invoke($page, 'paused');
+        $this->assertTrue($cfg->paused());
+        $this->assertFalse($cfg->fastFill());
+        $saveWriteMode->invoke($page, 'fast');
+        $this->assertFalse($cfg->paused());
+        $this->assertTrue($cfg->fastFill());
+        $saveWriteMode->invoke($page, 'normal');
+        $this->assertFalse($cfg->paused());
+        $this->assertFalse($cfg->fastFill());
+        $saveWriteMode->invoke($page, 'invalid');
+        $this->assertFalse($cfg->paused());
+        $this->assertFalse($cfg->fastFill());
     }
 }
