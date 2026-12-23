@@ -128,13 +128,13 @@ class ContentEngineSettingsPage extends Page implements HasSchemas
                                 ->integer()->minValue(1)->maxValue(50)->required()->live(onBlur: true)
                                 ->afterStateUpdated(fn ($state) => $this->saveNumberField('section_daily_cap', 'pace.section_daily_cap', $state, 'integer', 1, 50, '每栏目每日上限已保存'))
                                 ->helperText('每个栏目每天最多新生成几篇'),
-                            TextInput::make('window_start')->label(fn () => $this->formatWindowHourLabel(false, 'UTC'))
+                            TextInput::make('window_start')->label(fn () => $this->formatWindowHourLabel(false, 'UTC', '写稿'))
                                 ->integer()->minValue(0)->maxValue(23)->required()->live(debounce: 500)
-                                ->afterStateUpdated(fn ($state) => $this->saveWindowHour('window_start', 'pace.window_start', 'pace.window_end', $state, false, '写稿开始小时已保存'))
+                                ->afterStateUpdated(fn ($state) => $this->saveWindowHour('window_start', 'pace.window_start', 'pace.window_end', $state, false, '写稿开始时间已保存'))
                                 ->helperText(fn ($get) => $this->formatWindowHourHelper($get('window_start'), false, 'UTC')),
-                            TextInput::make('window_end')->label(fn () => $this->formatWindowHourLabel(true, 'UTC'))
+                            TextInput::make('window_end')->label(fn () => $this->formatWindowHourLabel(true, 'UTC', '写稿'))
                                 ->integer()->minValue(1)->maxValue(24)->required()->live(debounce: 500)
-                                ->afterStateUpdated(fn ($state) => $this->saveWindowHour('window_end', 'pace.window_end', 'pace.window_start', $state, true, '写稿结束小时已保存'))
+                                ->afterStateUpdated(fn ($state) => $this->saveWindowHour('window_end', 'pace.window_end', 'pace.window_start', $state, true, '写稿结束时间已保存'))
                                 ->helperText(fn ($get) => $this->formatWindowHourHelper($get('window_end'), true, 'UTC')),
                         ]),
                     Grid::make(2)
@@ -162,14 +162,14 @@ class ContentEngineSettingsPage extends Page implements HasSchemas
                         ->afterStateUpdated(fn ($state) => $this->saveNumberField('drip_daily_limit', 'drip.daily_limit', $state, 'integer', 1, 200, '每日缓释上限已保存'))
                         ->helperText('与站点每日上限取较小值')
                         ->visible(fn ($get) => (bool) $get('drip_enabled')),
-                    TextInput::make('drip_window_start')->label(fn () => $this->formatWindowHourLabel(false))
+                    TextInput::make('drip_window_start')->label(fn () => $this->formatWindowHourLabel(false, null, '放稿'))
                         ->integer()->minValue(0)->maxValue(23)->required()->live(debounce: 500)
-                        ->afterStateUpdated(fn ($state) => $this->saveWindowHour('drip_window_start', 'drip.window_start', 'drip.window_end', $state, false, '缓释开始小时已保存'))
+                        ->afterStateUpdated(fn ($state) => $this->saveWindowHour('drip_window_start', 'drip.window_start', 'drip.window_end', $state, false, '放稿开始时间已保存'))
                         ->helperText(fn ($get) => $this->formatWindowHourHelper($get('drip_window_start'), false))
                         ->visible(fn ($get) => (bool) $get('drip_enabled')),
-                    TextInput::make('drip_window_end')->label(fn () => $this->formatWindowHourLabel(true))
+                    TextInput::make('drip_window_end')->label(fn () => $this->formatWindowHourLabel(true, null, '放稿'))
                         ->integer()->minValue(1)->maxValue(24)->required()->live(debounce: 500)
-                        ->afterStateUpdated(fn ($state) => $this->saveWindowHour('drip_window_end', 'drip.window_end', 'drip.window_start', $state, true, '缓释结束小时已保存'))
+                        ->afterStateUpdated(fn ($state) => $this->saveWindowHour('drip_window_end', 'drip.window_end', 'drip.window_start', $state, true, '放稿结束时间已保存'))
                         ->helperText(fn ($get) => $this->formatWindowHourHelper($get('drip_window_end'), true))
                         ->visible(fn ($get) => (bool) $get('drip_enabled')),
                     Placeholder::make('drip_next_at')
@@ -210,13 +210,13 @@ class ContentEngineSettingsPage extends Page implements HasSchemas
         ]);
     }
 
-    private function formatWindowHourLabel(bool $exclusive, ?string $tz = null): string
+    private function formatWindowHourLabel(bool $exclusive, ?string $tz = null, string $action = ''): string
     {
         $tz ??= (string) app(ContentConfig::class)->get('drip.timezone', 'UTC');
         $tzLabel = $this->shortTimezone($tz);
-        $prefix = $exclusive ? '结束小时（1-24，' : '开始小时（0-23，';
+        $prefix = $exclusive ? '结束时间（' : '开始时间（';
 
-        return $prefix.$tzLabel.'）';
+        return $action.$prefix.$tzLabel.'）';
     }
 
     private function shortTimezone(string $tz, ?\Carbon\CarbonInterface $at = null): string

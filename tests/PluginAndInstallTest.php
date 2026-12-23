@@ -42,8 +42,10 @@ class PluginAndInstallTest extends TestCase
         $helperMethod = new \ReflectionMethod($page, 'formatWindowHourHelper');
 
         config()->set('nova-rewrite.drip.timezone', 'UTC');
-        $this->assertSame('开始小时（0-23，UTC）', $labelMethod->invoke($page, false));
-        $this->assertSame('结束小时（1-24，UTC）', $labelMethod->invoke($page, true));
+        $this->assertSame('写稿开始时间（UTC）', $labelMethod->invoke($page, false, 'UTC', '写稿'));
+        $this->assertSame('写稿结束时间（UTC）', $labelMethod->invoke($page, true, 'UTC', '写稿'));
+        $this->assertSame('放稿开始时间（UTC）', $labelMethod->invoke($page, false, null, '放稿'));
+        $this->assertSame('放稿结束时间（UTC）', $labelMethod->invoke($page, true, null, '放稿'));
         $this->assertSame('北京 14:00', $helperMethod->invoke($page, 6, false));
         $this->assertSame('北京 次日 07:00（不含）', $helperMethod->invoke($page, 23, true));
         $this->assertSame('北京 次日 08:00（不含）', $helperMethod->invoke($page, 24, true));
@@ -51,14 +53,14 @@ class PluginAndInstallTest extends TestCase
         $this->assertSame('不含该小时', $helperMethod->invoke($page, '', true));
 
         config()->set('nova-rewrite.drip.timezone', 'Asia/Shanghai');
-        $this->assertSame('开始小时（0-23，北京时间）', $labelMethod->invoke($page, false));
-        $this->assertSame('结束小时（1-24，北京时间）', $labelMethod->invoke($page, true));
+        $this->assertSame('放稿开始时间（北京时间）', $labelMethod->invoke($page, false, null, '放稿'));
+        $this->assertSame('放稿结束时间（北京时间）', $labelMethod->invoke($page, true, null, '放稿'));
         $this->assertNull($helperMethod->invoke($page, 9, false));
         $this->assertSame('不含该小时', $helperMethod->invoke($page, 22, true));
 
         config()->set('nova-rewrite.drip.timezone', 'America/New_York');
-        $nyLabel = $labelMethod->invoke($page, false);
-        $this->assertContains($nyLabel, ['开始小时（0-23，EST）', '开始小时（0-23，EDT）']);
+        $nyLabel = $labelMethod->invoke($page, false, null, '放稿');
+        $this->assertContains($nyLabel, ['放稿开始时间（EST）', '放稿开始时间（EDT）']);
     }
 
     public function test_next_drip_at_distinguishes_window_states(): void
