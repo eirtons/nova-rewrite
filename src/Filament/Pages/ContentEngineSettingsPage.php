@@ -513,23 +513,23 @@ class ContentEngineSettingsPage extends Page implements HasSchemas
             $cfg->set('paused', ! (bool) ($state['auto_write'] ?? true), 'boolean');
             $cfg->set('fast_fill', (bool) ($state['fast_fill'] ?? false), 'boolean');
         }
-        $cfg->set('pace.section_daily_cap', (int) $state['section_daily_cap'], 'integer');
-        $cfg->set('pace.window_start', (int) $state['window_start'], 'integer');
-        $cfg->set('pace.window_end', (int) $state['window_end'], 'integer');
-        $cfg->set('pace.fast_extract_limit', (int) $state['fast_extract_limit'], 'integer');
-        $cfg->set('pace.fast_write_limit', (int) $state['fast_write_limit'], 'integer');
+        foreach ([
+            'section_daily_cap' => 'pace.section_daily_cap',
+            'window_start' => 'pace.window_start',
+            'window_end' => 'pace.window_end',
+            'fast_extract_limit' => 'pace.fast_extract_limit',
+            'fast_write_limit' => 'pace.fast_write_limit',
+            'drip_daily_limit' => 'drip.daily_limit',
+            'drip_window_start' => 'drip.window_start',
+            'drip_window_end' => 'drip.window_end',
+            'gateway_timeout' => 'gateway.timeout',
+            'gateway_cooldown_minutes' => 'gateway.cooldown_minutes',
+        ] as $field => $configKey) {
+            if (array_key_exists($field, $state)) {
+                $cfg->set($configKey, (int) $state[$field], 'integer');
+            }
+        }
         $cfg->set('drip.enabled', (bool) $state['drip_enabled'], 'boolean');
-        if (array_key_exists('drip_daily_limit', $state)) {
-            $cfg->set('drip.daily_limit', (int) $state['drip_daily_limit'], 'integer');
-        }
-        if (array_key_exists('drip_window_start', $state)) {
-            $cfg->set('drip.window_start', (int) $state['drip_window_start'], 'integer');
-        }
-        if (array_key_exists('drip_window_end', $state)) {
-            $cfg->set('drip.window_end', (int) $state['drip_window_end'], 'integer');
-        }
-        $cfg->set('gateway.timeout', (int) $state['gateway_timeout'], 'integer');
-        $cfg->set('gateway.cooldown_minutes', (int) $state['gateway_cooldown_minutes'], 'integer');
         $cfg->set('gateway.sampling.generation.temperature', (float) $state['gen_temperature'], 'string');
         $cfg->set('gateway.sampling.generation.frequency_penalty', (float) $state['gen_frequency_penalty'], 'string');
         $cfg->set('gate_mode', (string) $state['gate_mode'], 'string');
