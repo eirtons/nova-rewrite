@@ -135,6 +135,13 @@ final class StockImageMatcherTest extends TestCase
             StockImageMatcher::tokenizeTitleForScoring('Old Wood Gives a New Boulder Kitchen a Head Start', ['home']),
             $homeTokens
         ));
+        // 视觉同义词值（bookshelf）应被识别为合法已知视觉词放行
+        $this->assertTrue(StockImageMatcher::passesTopicAndDomainGate(
+            'bookshelf, wooden, hallway, door, library',
+            'https://pixabay.com/photos/wooden-bookshelf-door-8881/',
+            StockImageMatcher::tokenizeTitleForScoring('A Bookcase Door Conceals a Hallway', ['home']),
+            ['home', 'interior', 'renovation']
+        ));
         // 对应垂类（摄影/旅游/宠物）依然正常放行
         $this->assertFalse(StockImageMatcher::violatesCrossDomainGuard('Focal-length, camera-lens, dslr', ['photography', 'camera', 'lens']));
         $this->assertFalse(StockImageMatcher::violatesCrossDomainGuard('Birds, wildlife, nature', ['nature', 'wildlife', 'outdoors']));

@@ -252,6 +252,7 @@ final class StockImageMatcher
         }
 
         $domainSet = array_flip(array_map('strtolower', $domainTokens));
+        $visualSet = self::knownVisualTokenSet();
         $prioritized = [];
         $fallback = [];
 
@@ -264,8 +265,8 @@ final class StockImageMatcher
             if (isset($ignore[$lower]) || ($stem !== '' && isset($ignore[$stem]))) {
                 continue;
             }
-            $isKnownVisual = isset(self::VISUAL_TOKEN_SYNONYMS[$lower])
-                || isset(self::VISUAL_TOKEN_SYNONYMS[$stem])
+            $isKnownVisual = isset($visualSet[$lower])
+                || ($stem !== '' && isset($visualSet[$stem]))
                 || isset($domainSet[$lower])
                 || ($stem !== '' && isset($domainSet[$stem]));
 
@@ -346,6 +347,7 @@ final class StockImageMatcher
         }
 
         $domainSet = array_flip(array_map('strtolower', $domainTokens));
+        $visualSet = self::knownVisualTokenSet();
         $matchedAnyTopic = false;
         $matchedKnownTopic = false;
 
@@ -358,8 +360,8 @@ final class StockImageMatcher
             if (
                 isset($domainSet[$tk])
                 || ($stem !== '' && isset($domainSet[$stem]))
-                || isset(self::VISUAL_TOKEN_SYNONYMS[$tk])
-                || isset(self::VISUAL_TOKEN_SYNONYMS[$stem])
+                || isset($visualSet[$tk])
+                || ($stem !== '' && isset($visualSet[$stem]))
             ) {
                 $matchedKnownTopic = true;
             }
@@ -563,6 +565,33 @@ final class StockImageMatcher
         }
 
         return $word;
+    }
+
+    /** @return array<string, bool> */
+    private static function knownVisualTokenSet(): array
+    {
+        static $cached = null;
+        if ($cached !== null) {
+            return $cached;
+        }
+
+        $set = [];
+        foreach (self::VISUAL_TOKEN_SYNONYMS as $k => $values) {
+            $set[$k] = true;
+            $kStem = self::simpleStem($k);
+            if ($kStem !== '') {
+                $set[$kStem] = true;
+            }
+            foreach ($values as $v) {
+                $set[$v] = true;
+                $vStem = self::simpleStem($v);
+                if ($vStem !== '') {
+                    $set[$vStem] = true;
+                }
+            }
+        }
+
+        return $cached = $set;
     }
 
     private static function extractUrlWords(string $sourceUrl): string
