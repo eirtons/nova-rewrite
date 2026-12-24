@@ -23,7 +23,8 @@ class OriginalityGate
     public function check(string $title, string $bodyHtml, array $sources, array $allowedQuotes = [], array $siteTexts = []): array
     {
         $cfg = ($this->config ?? new ContentConfig)->gates();
-        $exempt = ($this->rules ?? new RuleSet)->exemptPhrases();
+        $rules = $this->rules ?? new RuleSet;
+        $exempt = $rules->exemptPhrases();
         $body = $this->withoutQuotes(TextTools::narrativeHtml($bodyHtml), $allowedQuotes);
 
         $articleWords = TextTools::words($body, $exempt);
@@ -137,7 +138,7 @@ class OriginalityGate
         $maxAllowedRepeat = (int) ($cfg['self_repeat_8gram_max'] ?? 2);
         $repeat = TextTools::repeat8Gram($bodyHtml, $maxAllowedRepeat + 1, $exempt);
         $metrics['self_repeat_8gram'] = $repeat['max_count'];
-        if (($cfg['self_repeat_8gram_enabled'] ?? true) && $repeat['max_count'] > $maxAllowedRepeat && $repeat['phrase'] !== '') {
+        if (($cfg['self_repeat_8gram_enabled'] ?? true) && $rules->isEnabled('repeat_8gram') && $repeat['max_count'] > $maxAllowedRepeat && $repeat['phrase'] !== '') {
             $issues[] = [
                 'type' => 'repeat_8gram',
                 'detail' => sprintf('单篇叙事正文同一 8-gram 重复 %d 次（"%s"）', $repeat['max_count'], $repeat['phrase']),

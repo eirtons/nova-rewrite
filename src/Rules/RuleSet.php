@@ -84,6 +84,41 @@ class RuleSet
         return '/\b(?:'.implode('|', $terms).')\b/i';
     }
 
+    public function metaOutletPattern(): string
+    {
+        $valid = [];
+        foreach ((array) config('nova-rewrite.extra_meta_outlet_patterns', []) as $raw) {
+            if (! is_string($raw)) {
+                continue;
+            }
+            $pattern = trim($raw);
+            if ($pattern === '') {
+                continue;
+            }
+            if (preg_match('/^\/(.+)\/[imsxuADSUX]*$/s', $pattern, $m) === 1 && @preg_match($pattern, '') !== false) {
+                if (trim($m[1]) === '') {
+                    continue;
+                }
+                $pattern = $m[1];
+            }
+            if (@preg_match('/(?:'.$pattern.')/i', '') === false) {
+                continue;
+            }
+            $valid[] = '(?:'.$pattern.')';
+        }
+
+        if ($valid === []) {
+            return Wordlists::META_OUTLET;
+        }
+
+        return (string) preg_replace_callback(
+            '/\/i$/',
+            static fn (): string => '|'.implode('|', $valid).'/i',
+            Wordlists::META_OUTLET,
+            1
+        );
+    }
+
     /** @return list<string> */
     public function exemptPhrases(): array
     {

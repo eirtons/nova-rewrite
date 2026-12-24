@@ -64,7 +64,7 @@ class PublishGate
             $issues[] = $this->issue('missing_info_meta', "Remove meta-commentary on missing source details (\"{$match[0]}\"); omit absent details cleanly and state only the verified scope.");
         }
 
-        if ($rules->isEnabled('meta_outlet') && preg_match(Wordlists::META_OUTLET, $allText, $match)) {
+        if ($rules->isEnabled('meta_outlet') && preg_match($rules->metaOutletPattern(), $allText, $match)) {
             $issues[] = $this->issue('meta_outlet', "Replace abstract source references (\"{$match[0]}\") with the specific named club, agency, or publication.");
         }
 
@@ -438,7 +438,7 @@ class PublishGate
         $lightweight = [
             'ai_cliche', 'missing_info_meta', 'meta_outlet', 'vague_attribution',
             'opening_preamble', 'opening_contrast', 'template_h2', 'stock_h2_prefix',
-            'negative_h2', 'attribution_density', 'prompt_leak',
+            'negative_h2', 'attribution_density', 'prompt_leak', 'formulaic_closer',
         ];
 
         foreach ($result->issues as $issue) {
