@@ -14,7 +14,7 @@ namespace Inova\NovaRewrite\Collect;
  */
 final class StockImageMatcher
 {
-    public const EXCLUDE_SUBJECT = '/\b(ai[- ]generated|digital ?art|digitalartist|composite|photomontage|montage|collage|mockup|fantasy|abstract|neon|cgi|surreal|fractal|futuristic|cartoon|clipart|anime|illustration|vector|3d render|drawing|sketch|painting|watercolor|comic|pixel art|logo|icon|flag|diagram|chart|graph|screenshot|silhouette|wallpaper|backgrounds|watermark|infographic|template|banner|poster|flyer|frame|border)\b/i';
+    public const EXCLUDE_SUBJECT = '/\b(ai[- ]generated|digital ?art|digitalartist|composite|photomontage|montage|collage|mockup|fantasy|abstract|neon|cgi|surreal|fractal|futuristic|cartoon|clipart|anime|illustration|vector|3d render|drawing|sketch|painting|watercolor|comic|pixel art|logo|icon|flag|diagram|chart|graph|screenshot|silhouette|wallpaper|backgrounds|watermark|infographic|template|banner|poster|flyer|frame|border|copy[- ]?space)\b/i';
 
     /** 在图库搜索中极易跑偏或无具象含义的泛词/停用词 */
     public const STOP_AND_AMBIGUOUS_WORDS = [
@@ -44,7 +44,7 @@ final class StockImageMatcher
         'choose', 'build', 'builds', 'replace', 'replaces', 'handle', 'handles', 'conceal', 'conceals', 'welcoming', 'playful', 'earthy',
         'visual', 'visually', 'classic', 'common', 'popular', 'smart', 'luxurious', 'minimalist', 'contemporary', 'stately', 'frameless', 'slatted',
         'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten',
-        'upper', 'lower', 'north', 'south', 'east', 'west', 'central', 'middle', 'start', 'head', 'shape', 'tone', 'line', 'gap', 'find', 'finds', 'double', 'doubles', 'anchor', 'anchors', 'hold', 'holds', 'become', 'becomes', 'fill', 'fills', 'share', 'shares', 'put', 'puts', 'set', 'sets', 'give', 'gives', 'take', 'takes', 'use', 'uses', 'guest', 'guests', 'rental', 'secondhand', 'reclaimed', 'salvaged', 'converted', 'conversion', 'extension', 'module', 'modules', 'piece', 'pieces', 'around', 'into', 'from', 'with', 'without',
+        'upper', 'lower', 'north', 'south', 'east', 'west', 'central', 'middle', 'start', 'head', 'shape', 'tone', 'line', 'gap', 'find', 'finds', 'double', 'doubles', 'anchor', 'anchors', 'hold', 'holds', 'become', 'becomes', 'fill', 'fills', 'share', 'shares', 'put', 'puts', 'set', 'sets', 'give', 'gives', 'take', 'takes', 'use', 'uses', 'guest', 'guests', 'rental', 'secondhand', 'reclaimed', 'salvaged', 'converted', 'conversion', 'extension', 'module', 'modules', 'piece', 'pieces', 'around', 'into', 'from', 'with', 'without', 'retired', 'studio', 'length', 'lengths',
     ];
 
     /** 常见细分英文实词到图库高频视觉词的通用映射 */
@@ -110,6 +110,14 @@ final class StockImageMatcher
         [
             'pattern' => '/\b(bird|birds|wildlife|plover|duck|eagle|seagull|pigeon|owl|deer|fox|squirrel|teleconverter|focal[- ]length|camera[- ]lens|dslr|tram|streetcar|light[- ]rail|locomotive|train[- ]station|windmill|road[- ]sign|traffic[- ]sign|one[- ]way[- ]sign)\b/i',
             'allow_if_domain_has' => ['pets', 'animal', 'wildlife', 'nature', 'bird', 'photography', 'camera', 'travel', 'transport', 'rail', 'train', 'outdoors'],
+        ],
+        [
+            'pattern' => '/\b(portrait|headshot|selfie|full[- ]length|elderly|elderly[- ]woman|elderly[- ]man|senior|woman|man|girl|boy|child|children|couple|dancing|fashion[- ]model|photo[- ]studio)\b/i',
+            'allow_if_domain_has' => ['parenting', 'family', 'retirement', 'health', 'fitness', 'beauty', 'fashion', 'wedding', 'sports', 'lifestyle', 'people', 'dating'],
+        ],
+        [
+            'pattern' => '/\b(forest|stream|river|waterfall|mountain|canyon|desert|autumn|sunset|sunrise|cliff|boulder|wilderness|dactylifera)\b/i',
+            'allow_if_domain_has' => ['outdoors', 'travel', 'nature', 'camping', 'hiking', 'weather', 'photography', 'landscape', 'adventure'],
         ],
     ];
 

@@ -145,5 +145,16 @@ final class StockImageMatcherTest extends TestCase
         // 对应垂类（摄影/旅游/宠物）依然正常放行
         $this->assertFalse(StockImageMatcher::violatesCrossDomainGuard('Focal-length, camera-lens, dslr', ['photography', 'camera', 'lens']));
         $this->assertFalse(StockImageMatcher::violatesCrossDomainGuard('Birds, wildlife, nature', ['nature', 'wildlife', 'outdoors']));
+
+        // copy-space 全局拦截 + 非人物/非户外站拦截人物棚拍与野外自然风景，对应垂类自动放行
+        $this->assertTrue(StockImageMatcher::isExcludedSubject('Wall, copy-space, one, child'));
+        $this->assertTrue(StockImageMatcher::isExcludedSubject('Studio, copy space, full length, woman'));
+        $this->assertTrue(StockImageMatcher::violatesCrossDomainGuard('Garden, retired, elderly-woman, senior', $homeTokens));
+        $this->assertTrue(StockImageMatcher::violatesCrossDomainGuard('Boulder, wood, forest, stream', $homeTokens));
+        $this->assertTrue(StockImageMatcher::violatesCrossDomainGuard('Seasonal, oregon, autumn', $homeTokens));
+        $this->assertTrue(StockImageMatcher::violatesCrossDomainGuard('Garden, phoenix, phoenix-dactylifera, palm', $homeTokens));
+        $this->assertFalse(StockImageMatcher::violatesCrossDomainGuard('Garden, retired, elderly-woman, senior', ['retirement', 'senior', 'planning']));
+        $this->assertFalse(StockImageMatcher::violatesCrossDomainGuard('Boulder, wood, forest, stream', ['outdoors', 'hiking', 'camping']));
+        $this->assertNotContains('retired', StockImageMatcher::tokenizeTitleForScoring('An Oregon Home Takes Shape Inside a Retired Boeing 727', ['home']));
     }
 }
