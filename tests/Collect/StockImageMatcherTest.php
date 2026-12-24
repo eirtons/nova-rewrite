@@ -107,4 +107,36 @@ final class StockImageMatcherTest extends TestCase
             StockImageMatcher::sourceUrlSlugPrefix('https://pixabay.com/photos/grinder-hitachi-power-tool-flexible-1412228/')
         );
     }
+
+    public function test_decade_tokens_never_throw_type_error_and_place_names_do_not_pull_birds_trams_or_lenses(): void
+    {
+        $homeTokens = ['home', 'interior', 'renovation', 'kitchen', 'living', 'cabinet', 'wood', 'remodel', 'wall', 'house', 'storage'];
+
+        // 1970s 剥去 s 后成为数字串 '1970'，严禁触发 strict_types TypeError
+        $decadeTokens = StockImageMatcher::tokenizeTitleForScoring('A 1970s Kitchen Gets Warm Oak Cabinets and New Lighting', ['home']);
+        $this->assertContains('kitchen', $decadeTokens);
+        $this->assertNotContains('1970', $decadeTokens);
+
+        // 含欧美地名（Kentish Town / Dulwich / Boulder）的标题，Query 1 应优先垂类实词（kitchen/living/wood）而非地名
+        $kentishQ = StockImageMatcher::buildTopicQueries('In Kentish Town, a Beech Kitchen Doubles as a Living Room', 'home', ['home'], 3, $homeTokens);
+        $this->assertSame('kitchen living', $kentishQ[0]);
+
+        $boulderQ = StockImageMatcher::buildTopicQueries('Old Wood Gives a New Boulder Kitchen a Head Start on Patina', 'home', ['home'], 3, $homeTokens);
+        $this->assertSame('wood kitchen', $boulderQ[0]);
+
+        // 海鸟、电车、相机镜头、单行道牌全部被跨类守卫与垂类门禁双杀
+        $this->assertTrue(StockImageMatcher::violatesCrossDomainGuard('Kentish plovers, birds, perched, animals', $homeTokens));
+        $this->assertTrue(StockImageMatcher::violatesCrossDomainGuard('Dulwich-hill, tram, light-rail, streetcar', $homeTokens));
+        $this->assertTrue(StockImageMatcher::violatesCrossDomainGuard('Focal-length, studio, teleconverter, lens', $homeTokens));
+        $this->assertTrue(StockImageMatcher::violatesCrossDomainGuard('One way sign, wall, black and white, brick', $homeTokens));
+        $this->assertFalse(StockImageMatcher::passesTopicAndDomainGate(
+            'Boulder, forest, stream, rock',
+            'https://pixabay.com/photos/boulder-forest-stream-1/',
+            StockImageMatcher::tokenizeTitleForScoring('Old Wood Gives a New Boulder Kitchen a Head Start', ['home']),
+            $homeTokens
+        ));
+        // 对应垂类（摄影/旅游/宠物）依然正常放行
+        $this->assertFalse(StockImageMatcher::violatesCrossDomainGuard('Focal-length, camera-lens, dslr', ['photography', 'camera', 'lens']));
+        $this->assertFalse(StockImageMatcher::violatesCrossDomainGuard('Birds, wildlife, nature', ['nature', 'wildlife', 'outdoors']));
+    }
 }

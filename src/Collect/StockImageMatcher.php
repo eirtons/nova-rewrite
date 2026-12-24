@@ -43,6 +43,8 @@ final class StockImageMatcher
         'lead', 'leads', 'bring', 'brings', 'keep', 'keeps', 'turn', 'turns', 'show', 'shows', 'leave', 'leaves', 'offer', 'offers',
         'choose', 'build', 'builds', 'replace', 'replaces', 'handle', 'handles', 'conceal', 'conceals', 'welcoming', 'playful', 'earthy',
         'visual', 'visually', 'classic', 'common', 'popular', 'smart', 'luxurious', 'minimalist', 'contemporary', 'stately', 'frameless', 'slatted',
+        'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten',
+        'upper', 'lower', 'north', 'south', 'east', 'west', 'central', 'middle', 'start', 'head', 'shape', 'tone', 'line', 'gap', 'find', 'finds', 'double', 'doubles', 'anchor', 'anchors', 'hold', 'holds', 'become', 'becomes', 'fill', 'fills', 'share', 'shares', 'put', 'puts', 'set', 'sets', 'give', 'gives', 'take', 'takes', 'use', 'uses', 'guest', 'guests', 'rental', 'secondhand', 'reclaimed', 'salvaged', 'converted', 'conversion', 'extension', 'module', 'modules', 'piece', 'pieces', 'around', 'into', 'from', 'with', 'without',
     ];
 
     /** 常见细分英文实词到图库高频视觉词的通用映射 */
@@ -105,6 +107,10 @@ final class StockImageMatcher
             'pattern' => '/\b(sunglasses|eyewear|chess|chessboard|cassette|magnetic[- ]tape|vhs|vinyl[- ]record|beach|seashore|ocean[- ]wave|snow|snowflake|snowman|glacier)\b/i',
             'allow_if_domain_has' => ['travel', 'beach', 'fashion', 'eyewear', 'music', 'audio', 'game', 'gaming', 'chess', 'sports', 'winter', 'ski', 'weather', 'nature'],
         ],
+        [
+            'pattern' => '/\b(bird|birds|wildlife|plover|duck|eagle|seagull|pigeon|owl|deer|fox|squirrel|teleconverter|focal[- ]length|camera[- ]lens|dslr|tram|streetcar|light[- ]rail|locomotive|train[- ]station|windmill|road[- ]sign|traffic[- ]sign|one[- ]way[- ]sign)\b/i',
+            'allow_if_domain_has' => ['pets', 'animal', 'wildlife', 'nature', 'bird', 'photography', 'camera', 'travel', 'transport', 'rail', 'train', 'outdoors'],
+        ],
     ];
 
     public static function isExcludedSubject(string $text): bool
@@ -162,12 +168,12 @@ final class StockImageMatcher
             }
             $set[$w] = true;
             $stem = self::simpleStem($w);
-            if ($stem !== '' && mb_strlen($stem) >= 3 && ! isset($stopSet[$stem])) {
+            if ($stem !== '' && mb_strlen($stem) >= 3 && ! is_numeric($stem) && ! isset($stopSet[$stem])) {
                 $set[$stem] = true;
             }
         }
 
-        return array_keys($set);
+        return array_map('strval', array_keys($set));
     }
 
     /**
@@ -218,8 +224,10 @@ final class StockImageMatcher
 
     /**
      * 从任意英文文章标题自动构造 1–3 个去人名/品牌弯直撇号所有格的具象图库检索词。
+     * 若传入 $domainTokens，优先把命中本站垂类词表或通用视觉词表的词排在前面，避免地名/工作室名（如 Kentish/Dulwich/Boulder）抢占检索词。
      *
      * @param  list<string>  $extraIgnoreWords
+     * @param  list<string>  $domainTokens
      * @return list<string>
      */
     public static function buildTopicQueries(
@@ -227,12 +235,13 @@ final class StockImageMatcher
         string $domainAnchor = '',
         array $extraIgnoreWords = [],
         int $maxQueries = 3,
+        array $domainTokens = [],
     ): array {
         // 剥离双词人名所有格（Jenny Marrs’ / Christina Haack’s）与单词品牌所有格（Zillow’s / Ryobi’s）
         $cleaned = preg_replace('/\b[A-Z][a-z]+\s+[A-Z][a-z]+(?:[’\']s|s[’\'])(?=\s|$|[^A-Za-z0-9])/u', ' ', $articleTitle) ?? $articleTitle;
         $cleaned = preg_replace('/\b[A-Za-z0-9]+(?:[’\']s|s[’\'])(?=\s|$|[^A-Za-z0-9])/u', ' ', $cleaned) ?? $cleaned;
-        // 剥离全大写品牌缩写（如 IKEA / BILLY / PVC）与 4 位年份
-        $cleaned = preg_replace('/\b(?:[A-Z]{2,}|\d{4})\b/', ' ', $cleaned) ?? $cleaned;
+        // 剥离全大写品牌缩写（如 IKEA / BILLY / PVC）与 4 位年份/年代词（如 2026 / 1970s）
+        $cleaned = preg_replace('/\b(?:[A-Z]{2,}|\d{4}s?)\b/', ' ', $cleaned) ?? $cleaned;
 
         $rawWords = preg_split('/[^a-zA-Z]+/', $cleaned, -1, PREG_SPLIT_NO_EMPTY) ?: [];
         $ignore = array_flip(array_merge(self::STOP_AND_AMBIGUOUS_WORDS, self::TITLE_SCORE_IGNORE_WORDS));
@@ -242,7 +251,10 @@ final class StockImageMatcher
             }
         }
 
-        $concrete = [];
+        $domainSet = array_flip(array_map('strtolower', $domainTokens));
+        $prioritized = [];
+        $fallback = [];
+
         foreach ($rawWords as $w) {
             $lower = strtolower($w);
             if (mb_strlen($lower) < 3 || str_ends_with($lower, 'ly')) {
@@ -252,18 +264,36 @@ final class StockImageMatcher
             if (isset($ignore[$lower]) || ($stem !== '' && isset($ignore[$stem]))) {
                 continue;
             }
-            $concrete[] = $lower;
+            $isKnownVisual = isset(self::VISUAL_TOKEN_SYNONYMS[$lower])
+                || isset(self::VISUAL_TOKEN_SYNONYMS[$stem])
+                || isset($domainSet[$lower])
+                || ($stem !== '' && isset($domainSet[$stem]));
+
+            if ($isKnownVisual) {
+                $prioritized[] = $lower;
+            } else {
+                $fallback[] = $lower;
+            }
         }
-        $concrete = array_values(array_unique($concrete));
+
+        $prioritized = array_values(array_unique($prioritized));
+        $fallback = array_values(array_unique(array_diff($fallback, $prioritized)));
+        $concrete = array_merge($prioritized, $fallback);
         if ($concrete === []) {
             return [];
         }
 
+        $anchor = strtolower(trim($domainAnchor));
         $queries = [];
         $first = $concrete[0];
         $second = $concrete[1] ?? null;
 
-        if ($second !== null) {
+        // 优先用已确认属于本站垂类/视觉词表的词组合，防止未知地名混入 Query 1
+        if (count($prioritized) >= 2) {
+            $queries[] = $prioritized[0].' '.$prioritized[1];
+        } elseif (count($prioritized) === 1 && $anchor !== '' && $prioritized[0] !== $anchor) {
+            $queries[] = $prioritized[0].' '.$anchor;
+        } elseif ($second !== null) {
             $queries[] = $first.' '.$second;
         }
 
@@ -275,12 +305,11 @@ final class StockImageMatcher
             }
         }
 
-        if ($second !== null && isset($concrete[2])) {
-            $queries[] = $second.' '.$concrete[2];
+        if ($second !== null) {
+            $queries[] = $first.' '.$second;
         }
 
-        $anchor = strtolower(trim($domainAnchor));
-        $anchorWord = $second !== null && mb_strlen($second) >= mb_strlen($first) ? $second : $first;
+        $anchorWord = $prioritized[0] ?? ($second !== null && mb_strlen($second) >= mb_strlen($first) ? $second : $first);
         if ($anchor !== '' && $anchorWord !== $anchor) {
             $queries[] = $anchorWord.' '.$anchor;
         } else {
@@ -292,6 +321,66 @@ final class StockImageMatcher
             0,
             max(1, $maxQueries)
         );
+    }
+
+    /**
+     * 校验主题搜图候选是否同时满足「命中标题词 + 垂类上下文兜底」，
+     * 防止未知地名/人名（如 Kentish/Dulwich/Boulder）单独命中海鸟、电车、相机镜头或山石。
+     *
+     * @param  list<string>  $topicTokens
+     * @param  list<string>  $domainTokens
+     */
+    public static function passesTopicAndDomainGate(
+        string $tags,
+        string $sourceUrl,
+        array $topicTokens,
+        array $domainTokens = [],
+    ): bool {
+        if ($topicTokens === []) {
+            return false;
+        }
+
+        $haySet = self::extractHaystackTokenSet($tags, $sourceUrl);
+        if ($haySet === []) {
+            return false;
+        }
+
+        $domainSet = array_flip(array_map('strtolower', $domainTokens));
+        $matchedAnyTopic = false;
+        $matchedKnownTopic = false;
+
+        foreach ($topicTokens as $tk) {
+            if (! isset($haySet[$tk])) {
+                continue;
+            }
+            $matchedAnyTopic = true;
+            $stem = self::simpleStem($tk);
+            if (
+                isset($domainSet[$tk])
+                || ($stem !== '' && isset($domainSet[$stem]))
+                || isset(self::VISUAL_TOKEN_SYNONYMS[$tk])
+                || isset(self::VISUAL_TOKEN_SYNONYMS[$stem])
+            ) {
+                $matchedKnownTopic = true;
+            }
+        }
+
+        if (! $matchedAnyTopic) {
+            return false;
+        }
+
+        if ($domainTokens === [] || $matchedKnownTopic) {
+            return true;
+        }
+
+        // 若命中的是未知词（如地名/人名/冷门词），则候选图自身必须至少命中 1 个本站垂类词
+        foreach ($domainTokens as $dt) {
+            if (isset($haySet[strtolower($dt)])) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
