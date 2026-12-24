@@ -8,16 +8,16 @@ return [
     |--------------------------------------------------------------------------
     */
     'gateway' => [
-        'enabled' => true,
-        'url' => 'https://magpie.h5devops.top/v1/chat/completions',
-        'api_key' => null,
-        'model' => 'rewrite-default',
-        'extract_model' => null,
-        'timeout' => 120,
+        'enabled' => filter_var(env('REWRITE_API_ENABLED', env('AI_GATEWAY_ENABLED', true)), FILTER_VALIDATE_BOOLEAN),
+        'url' => env('REWRITE_API_URL') ?: 'https://magpie.h5devops.top/v1/chat/completions',
+        'api_key' => env('REWRITE_API_KEY') ?: null,
+        'model' => env('REWRITE_MODEL') ?: 'rewrite-default',
+        'extract_model' => env('REWRITE_EXTRACT_MODEL') ?: null,
+        'timeout' => (int) (env('REWRITE_API_TIMEOUT') ?: 120),
         'connect_timeout' => 15,
         'retry_times' => 1,
         'retry_sleep_ms' => 5000,
-        'cooldown_minutes' => 15,
+        'cooldown_minutes' => (int) (env('REWRITE_COOLDOWN_MINUTES') ?: 15),
         'sampling' => [
             'extraction' => ['temperature' => 0.2],
             'planning' => ['temperature' => 0.2],
@@ -25,8 +25,12 @@ return [
             'revision' => ['temperature' => 0.35],
             'metadata' => ['temperature' => 0.35],
             'generation' => [
-                'temperature' => 0.55,
-                'frequency_penalty' => 0.15,
+                'temperature' => env('REWRITE_GEN_TEMPERATURE') !== null && env('REWRITE_GEN_TEMPERATURE') !== ''
+                    ? (float) env('REWRITE_GEN_TEMPERATURE')
+                    : 0.55,
+                'frequency_penalty' => env('REWRITE_GEN_FREQUENCY_PENALTY') !== null && env('REWRITE_GEN_FREQUENCY_PENALTY') !== ''
+                    ? (float) env('REWRITE_GEN_FREQUENCY_PENALTY')
+                    : 0.15,
             ],
         ],
     ],
@@ -38,9 +42,9 @@ return [
     |--------------------------------------------------------------------------
     */
     'stock_images' => [
-        'driver' => 'pixabay',
-        'url' => null,
-        'api_key' => null,
+        'driver' => env('IMAGE_API_DRIVER') ?: 'pixabay',
+        'url' => env('IMAGE_API_URL') ?: null,
+        'api_key' => env('IMAGE_API_KEY') ?: (env('PIXABAY_API_KEY') ?: null),
         'timeout' => 15,
         'cooldown_minutes' => 15,
         'variants' => [
@@ -69,7 +73,9 @@ return [
     | 开启后跳过工作时段与节奏配额限制（质量门禁不变）。
     |--------------------------------------------------------------------------
     */
-    'fast_fill' => false,
+    'paused' => filter_var(env('CONTENT_PAUSED', false), FILTER_VALIDATE_BOOLEAN),
+
+    'fast_fill' => filter_var(env('CONTENT_FAST_FILL', false), FILTER_VALIDATE_BOOLEAN),
 
     /*
     |--------------------------------------------------------------------------
@@ -77,11 +83,15 @@ return [
     |--------------------------------------------------------------------------
     */
     'pace' => [
-        'section_daily_cap' => 1,
-        'window_start' => 6,
-        'window_end' => 23,
-        'fast_extract_limit' => 6,
-        'fast_write_limit' => 3,
+        'section_daily_cap' => (int) (env('CONTENT_SECTION_DAILY_CAP') ?: 1),
+        'window_start' => env('CONTENT_WINDOW_START') !== null && env('CONTENT_WINDOW_START') !== ''
+            ? (int) env('CONTENT_WINDOW_START')
+            : 6,
+        'window_end' => env('CONTENT_WINDOW_END') !== null && env('CONTENT_WINDOW_END') !== ''
+            ? (int) env('CONTENT_WINDOW_END')
+            : 23,
+        'fast_extract_limit' => (int) (env('CONTENT_FAST_EXTRACT_LIMIT') ?: 6),
+        'fast_write_limit' => (int) (env('CONTENT_FAST_WRITE_LIMIT') ?: 3),
     ],
 
     /*
@@ -91,10 +101,14 @@ return [
     |--------------------------------------------------------------------------
     */
     'drip' => [
-        'enabled' => false,
-        'daily_limit' => 12,
-        'window_start' => 8,
-        'window_end' => 22,
+        'enabled' => filter_var(env('DRIP_ENABLED', false), FILTER_VALIDATE_BOOLEAN),
+        'daily_limit' => (int) (env('DRIP_DAILY_LIMIT') ?: 12),
+        'window_start' => env('DRIP_WINDOW_START') !== null && env('DRIP_WINDOW_START') !== ''
+            ? (int) env('DRIP_WINDOW_START')
+            : 8,
+        'window_end' => env('DRIP_WINDOW_END') !== null && env('DRIP_WINDOW_END') !== ''
+            ? (int) env('DRIP_WINDOW_END')
+            : 22,
         'timezone' => 'UTC',
     ],
 
@@ -103,7 +117,7 @@ return [
     | 门禁模式与默认阈值（新规则/新站可先设 observe 只记录不拦截）
     |--------------------------------------------------------------------------
     */
-    'gate_mode' => 'enforce', // enforce | observe
+    'gate_mode' => env('CONTENT_GATE_MODE') ?: 'enforce', // enforce | observe
 
     'gates' => [
         'shingle8_per_source' => 0.08,

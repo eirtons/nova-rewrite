@@ -66,4 +66,36 @@ class ContentConfigTest extends TestCase
         $cfg->set('fast_fill', false);
         $this->assertFalse($cfg->fastFill()); // 后台显式关闭优先
     }
+
+    public function test_config_file_binds_env_values_for_config_cache_compatibility(): void
+    {
+        $saved = [];
+        $vars = [
+            'REWRITE_API_KEY' => 'sk-cache-test-value',
+            'REWRITE_MODEL' => 'custom-cached-model',
+            'IMAGE_API_KEY' => 'img-cache-test-value',
+            'CONTENT_WINDOW_START' => '0',
+            'CONTENT_GATE_MODE' => 'observe',
+            'REWRITE_GEN_FREQUENCY_PENALTY' => '0',
+        ];
+        foreach ($vars as $k => $v) {
+            $saved[$k] = getenv($k);
+            putenv("{$k}={$v}");
+        }
+
+        try {
+            $loaded = require __DIR__.'/../../config/nova-rewrite.php';
+
+            $this->assertSame('sk-cache-test-value', $loaded['gateway']['api_key']);
+            $this->assertSame('custom-cached-model', $loaded['gateway']['model']);
+            $this->assertSame('img-cache-test-value', $loaded['stock_images']['api_key']);
+            $this->assertSame(0, $loaded['pace']['window_start']);
+            $this->assertSame('observe', $loaded['gate_mode']);
+            $this->assertSame(0.0, $loaded['gateway']['sampling']['generation']['frequency_penalty']);
+        } finally {
+            foreach ($saved as $k => $old) {
+                $old === false ? putenv($k) : putenv("{$k}={$old}");
+            }
+        }
+    }
 }
