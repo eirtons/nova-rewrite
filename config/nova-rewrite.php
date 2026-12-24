@@ -47,6 +47,7 @@ return [
         'api_key' => env('IMAGE_API_KEY') ?: (env('PIXABAY_API_KEY') ?: null),
         'timeout' => 15,
         'cooldown_minutes' => 15,
+        'cache_ttl_minutes' => 1440,
         'variants' => [
             1280 => 72,
             768 => 72,

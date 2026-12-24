@@ -85,4 +85,57 @@ class StockImageClientTest extends TestCase
         $this->assertSame([], $client->search('test'));
         Http::assertSentCount(1);
     }
+
+    public function test_search_caches_non_empty_results_and_normalizes_query(): void
+    {
+        config()->set('nova-rewrite.stock_images.driver', 'pixabay');
+        config()->set('nova-rewrite.stock_images.api_key', 'test-key');
+        config()->set('nova-rewrite.stock_images.cache_ttl_minutes', 1440);
+
+        Http::fake([
+            'https://pixabay.com/api/*' => Http::response([
+                'hits' => [[
+                    'largeImageURL' => 'https://cdn.example.test/garden.jpg',
+                    'imageWidth' => 1600,
+                    'imageHeight' => 900,
+                    'user' => 'Gardener',
+                    'tags' => 'garden, flowers',
+                    'pageURL' => 'https://pixabay.com/photos/2/',
+                ]],
+            ]),
+        ]);
+
+        $client = app(StockImageClient::class);
+        $first = $client->search('Home   Gardening', 10, 1);
+        $second = $client->search('home gardening', 10, 1);
+
+        $this->assertCount(1, $first);
+        $this->assertSame($first, $second);
+        Http::assertSentCount(1);
+    }
+
+    public function test_search_does_not_cache_empty_results(): void
+    {
+        config()->set('nova-rewrite.stock_images.driver', 'pixabay');
+        config()->set('nova-rewrite.stock_images.api_key', 'test-key');
+        config()->set('nova-rewrite.stock_images.cache_ttl_minutes', 1440);
+
+        Http::fake([
+            'https://pixabay.com/api/*' => Http::sequence()
+                ->push(['hits' => []], 200)
+                ->push(['hits' => [[
+                    'largeImageURL' => 'https://cdn.example.test/retry.jpg',
+                    'imageWidth' => 1280,
+                    'imageHeight' => 720,
+                    'user' => 'Alice',
+                    'tags' => 'lawn',
+                    'pageURL' => 'https://pixabay.com/photos/3/',
+                ]]], 200),
+        ]);
+
+        $client = app(StockImageClient::class);
+        $this->assertSame([], $client->search('lawn care', 10, 1));
+        $this->assertCount(1, $client->search('lawn care', 10, 1));
+        Http::assertSentCount(2);
+    }
 }

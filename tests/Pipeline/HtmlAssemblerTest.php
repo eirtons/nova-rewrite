@@ -20,4 +20,31 @@ class HtmlAssemblerTest extends TestCase
         $this->assertStringNotContainsString('class="evil"', $clean);
         $this->assertStringContainsString('<p>Second paragraph.</p>', $clean);
     }
+
+    public function test_restore_images_sanitizes_wordpress_attrs_and_enforces_cap(): void
+    {
+        $source = '';
+        for ($i = 1; $i <= 8; $i++) {
+            $source .= '<figure><img width="1024" height="768" data-orig-file="https://source.wordpress.com/img'.$i.'.jpg" '
+                .'data-permalink="https://source.wordpress.com/p/'.$i.'" data-image-meta=\'{"camera":"iPhone"}\' '
+                .'class="wp-image-'.$i.'" src="/articles/49/img'.$i.'.webp" alt="Garden photo '.$i.'"></figure>';
+        }
+        $rewritten = '<p>P1</p><p>P2</p><p>P3</p><p>P4</p><p>P5</p><p>P6</p>';
+
+        $result = HtmlAssembler::restoreImages($source, $rewritten, 3);
+
+        $this->assertSame(3, substr_count($result, '<img '));
+        $this->assertStringNotContainsString('data-orig-file', $result);
+        $this->assertStringNotContainsString('data-permalink', $result);
+        $this->assertStringNotContainsString('data-image-meta', $result);
+        $this->assertStringNotContainsString('wp-image-', $result);
+        $this->assertStringContainsString('<img src="/articles/49/img1.webp" alt="Garden photo 1" width="1024" height="768">', $result);
+    }
+
+    public function test_strip_images_removes_img_and_empty_figure_wrappers(): void
+    {
+        $html = '<p>Intro.</p><figure><img src="https://src.test/a.jpg" alt="a"><figcaption>Photo credit</figcaption></figure><p>Outro.</p>';
+
+        $this->assertSame('<p>Intro.</p><p>Outro.</p>', HtmlAssembler::stripImages($html));
+    }
 }

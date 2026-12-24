@@ -199,16 +199,91 @@ class HtmlAssembler
         return false;
     }
 
-    /** 把改写稿中丢失的原文配图按 src 比对后均匀插回段落之间（已保留的不动） */
-    public static function restoreImages(string $source, string $rewritten): string
+    /**
+     * 将单个 <img> 标签收敛为白名单属性，彻底清除源站 data-* / wp-image-* / srcset / EXIF 等残留痕迹。
+     */
+    public static function sanitizeImageTag(string $imgTag): string
+    {
+        if (preg_match('/\bsrc=(["\'])([^"\']+)\1/i', $imgTag, $srcMatch) !== 1) {
+            return '';
+        }
+
+        $src = trim(html_entity_decode($srcMatch[2], ENT_QUOTES | ENT_HTML5));
+        if ($src === '') {
+            return '';
+        }
+
+        $attrs = ['src="'.htmlspecialchars($src, ENT_QUOTES | ENT_HTML5, 'UTF-8').'"'];
+
+        if (preg_match('/\balt=(["\'])(.*?)\1/is', $imgTag, $altMatch) === 1) {
+            $alt = trim(preg_replace('/\s+/u', ' ', html_entity_decode($altMatch[2], ENT_QUOTES | ENT_HTML5)) ?? '');
+            if ($alt !== '') {
+                $attrs[] = 'alt="'.htmlspecialchars($alt, ENT_QUOTES | ENT_HTML5, 'UTF-8').'"';
+            }
+        }
+
+        foreach (['width', 'height'] as $dim) {
+            if (preg_match('/\b'.$dim.'=(["\'])(\d+)\1/i', $imgTag, $dimMatch) === 1 && (int) $dimMatch[2] > 0) {
+                $attrs[] = $dim.'="'.(int) $dimMatch[2].'"';
+            }
+        }
+
+        if (preg_match('/\bloading=(["\'])(lazy|eager)\1/i', $imgTag, $loadMatch) === 1) {
+            $attrs[] = 'loading="'.strtolower($loadMatch[2]).'"';
+        }
+
+        return '<img '.implode(' ', $attrs).'>';
+    }
+
+    /** 剥离正文全部 <img> 与随之变空的 <figure> 容器（适用于全面切换图库池、禁带源站版权图的站点） */
+    public static function stripImages(string $html): string
+    {
+        if (! str_contains(strtolower($html), '<img') && ! str_contains(strtolower($html), '<figure')) {
+            return $html;
+        }
+
+        $cleaned = (string) preg_replace('/<img\b[^>]*>/i', '', $html);
+        $cleaned = (string) preg_replace('/<figure\b[^>]*>\s*(?:<figcaption\b[^>]*>[\s\S]*?<\/figcaption>\s*)?<\/figure>/i', '', $cleaned);
+        $cleaned = (string) preg_replace('/<p\b[^>]*>\s*<\/p>/i', '', $cleaned);
+
+        return trim($cleaned);
+    }
+
+    /**
+     * 把改写稿中丢失的原文配图按 src 比对后均匀插回段落之间（已保留的不动）。
+     * 自动按白名单清洗 <img> 属性并限制正文总图数上限（默认 4 张，传 0 不限）。
+     */
+    public static function restoreImages(string $source, string $rewritten, int $maxImages = 4): string
     {
         preg_match_all('/<img\b[^>]*>/i', $source, $matches);
-        $missing = array_values(array_filter(array_unique($matches[0]), function (string $img) use ($rewritten): bool {
-            return preg_match('/\bsrc=(["\'])([^"\']+)\1/i', $img, $src) === 1 && ! str_contains($rewritten, $src[2]);
-        }));
+        $seenSrc = [];
+        $missing = [];
+        foreach ($matches[0] as $img) {
+            if (preg_match('/\bsrc=(["\'])([^"\']+)\1/i', $img, $src) !== 1) {
+                continue;
+            }
+            $url = trim($src[2]);
+            if ($url === '' || isset($seenSrc[$url]) || str_contains($rewritten, $url)) {
+                continue;
+            }
+            $seenSrc[$url] = true;
+            $cleanImg = self::sanitizeImageTag($img);
+            if ($cleanImg !== '') {
+                $missing[] = $cleanImg;
+            }
+        }
 
         if ($missing === []) {
             return $rewritten;
+        }
+
+        if ($maxImages > 0) {
+            $existingCount = preg_match_all('/<img\b[^>]*>/i', $rewritten);
+            $budget = max(0, $maxImages - (int) $existingCount);
+            if ($budget === 0) {
+                return $rewritten;
+            }
+            $missing = array_slice($missing, 0, $budget);
         }
 
         $paragraphs = preg_split('/(?<=<\/p>)/i', $rewritten, -1, PREG_SPLIT_NO_EMPTY) ?: [];

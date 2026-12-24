@@ -57,17 +57,43 @@ class StockImageClient
      */
     public function search(string $query, int $limit = 10, int $page = 1, ?string $driver = null): array
     {
+        $normalizedQuery = mb_strtolower(trim((string) preg_replace('/\s+/u', ' ', $query)));
+        if ($normalizedQuery === '') {
+            return [];
+        }
+
         $resolved = strtolower(trim($driver ?? $this->driver()));
+        if ($resolved === 'pixabay' && trim((string) ($this->config()->get('stock_images.api_key') ?? '')) === '') {
+            return [];
+        }
+
+        $endpoint = $this->endpoint($driver);
+        $cacheTtl = max(0, (int) $this->config()->get('stock_images.cache_ttl_minutes', 1440));
+        $cacheKey = 'nova_rewrite:stock_image:search:'.md5($resolved.'|'.$endpoint.'|'.$normalizedQuery.'|'.$limit.'|'.$page);
+
+        if ($cacheTtl > 0) {
+            $cached = Cache::get($cacheKey);
+            if (is_array($cached) && $cached !== []) {
+                return $cached;
+            }
+        }
+
         $cooldownKey = "nova_rewrite:stock_image:{$resolved}:cooldown";
         if (Cache::has($cooldownKey)) {
             return [];
         }
 
-        return match ($resolved) {
-            'pixabay' => $this->searchPixabay($query, $limit, $page, $cooldownKey),
-            'commons' => $this->searchCommons($query, $limit, $cooldownKey),
+        $items = match ($resolved) {
+            'pixabay' => $this->searchPixabay($normalizedQuery, $limit, $page, $cooldownKey, $endpoint),
+            'commons' => $this->searchCommons($normalizedQuery, $limit, $cooldownKey, $endpoint),
             default => throw new InvalidArgumentException("不支持的图库驱动: {$resolved}"),
         };
+
+        if ($items !== [] && $cacheTtl > 0) {
+            Cache::put($cacheKey, $items, now()->addMinutes($cacheTtl));
+        }
+
+        return $items;
     }
 
     public static function userAgent(): string
@@ -81,24 +107,35 @@ class StockImageClient
     }
 
     /** @return list<array<string, mixed>> */
-    private function searchPixabay(string $query, int $limit, int $page, string $cooldownKey): array
+    private function searchPixabay(string $query, int $limit, int $page, string $cooldownKey, string $endpoint): array
     {
         $key = (string) ($this->config()->get('stock_images.api_key') ?? '');
         if ($key === '') {
             return [];
         }
 
+        $params = [
+            'key' => $key,
+            'q' => $query,
+            'image_type' => 'photo',
+            'orientation' => 'horizontal',
+            'safesearch' => 'true',
+            'per_page' => max(3, min(50, $limit)),
+            'page' => max(1, $page),
+        ];
+
+        $minWidth = (int) $this->config()->get('stock_images.min_width', 640);
+        $minHeight = (int) $this->config()->get('stock_images.min_height', 360);
+        if ($minWidth > 0) {
+            $params['min_width'] = $minWidth;
+        }
+        if ($minHeight > 0) {
+            $params['min_height'] = $minHeight;
+        }
+
         $res = Http::withHeaders(['User-Agent' => self::userAgent()])
             ->timeout((int) $this->config()->get('stock_images.timeout', 15))
-            ->get($this->endpoint(), [
-                'key' => $key,
-                'q' => $query,
-                'image_type' => 'photo',
-                'orientation' => 'horizontal',
-                'safesearch' => 'true',
-                'per_page' => max(3, min(50, $limit)),
-                'page' => max(1, $page),
-            ]);
+            ->get($endpoint, $params);
 
         if ($res->status() === 429) {
             Cache::put($cooldownKey, true, now()->addMinutes(max(1, (int) $this->config()->get('stock_images.cooldown_minutes', 15))));
@@ -133,11 +170,11 @@ class StockImageClient
     }
 
     /** @return list<array<string, mixed>> */
-    private function searchCommons(string $query, int $limit, string $cooldownKey): array
+    private function searchCommons(string $query, int $limit, string $cooldownKey, string $endpoint): array
     {
         $res = Http::withHeaders(['User-Agent' => self::userAgent()])
             ->timeout((int) $this->config()->get('stock_images.timeout', 15))
-            ->get($this->endpoint('commons'), [
+            ->get($endpoint, [
                 'action' => 'query',
                 'format' => 'json',
                 'generator' => 'search',
