@@ -66,9 +66,10 @@ class PublishGateTest extends TestCase
     public function test_supports_site_extra_phrases_and_disabled_rules(): void
     {
         config()->set('nova-rewrite.extra_stock_phrases', ['magic silver bullet']);
-        config()->set('nova-rewrite.disabled_rules', ['meta_outlet']);
+        config()->set('nova-rewrite.avoid_terms', ['guaranteed profit']);
+        config()->set('nova-rewrite.disabled_rules', ['meta_outlet', 'avoid_term']);
 
-        $body = $this->cleanBody().'<p>The outlet reports no magic silver bullet exists for grid congestion.</p>';
+        $body = $this->cleanBody().'<p>The outlet reports no magic silver bullet exists for grid congestion or guaranteed profit.</p>';
 
         $result = app(PublishGate::class)->check([
             'title' => 'Grid Congestion Updates for Winter',
@@ -79,6 +80,15 @@ class PublishGateTest extends TestCase
         $rules = array_column($result->issues, 'rule');
         $this->assertContains('ai_cliche', $rules);
         $this->assertNotContains('meta_outlet', $rules);
+        $this->assertNotContains('avoid_term', $rules);
+
+        config()->set('nova-rewrite.disabled_rules', ['meta_outlet']);
+        $rechecked = app(PublishGate::class)->check([
+            'title' => 'Grid Congestion Updates for Winter',
+            'body_html' => $body,
+            'min_words' => 100,
+        ]);
+        $this->assertContains('avoid_term', array_column($rechecked->issues, 'rule'));
     }
 
     public function test_observe_mode_records_issues_without_blocking(): void

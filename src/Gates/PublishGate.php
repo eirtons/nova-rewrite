@@ -182,9 +182,11 @@ class PublishGate
             $issues[] = $this->issue('prompt_leak', $leak);
         }
 
-        foreach ($rules->avoidTerms() as $term) {
-            if ($term !== '' && preg_match('/\b'.preg_quote($term, '/').'\b/i', $allText)) {
-                $issues[] = $this->issue('avoid_term', "Remove site-forbidden term (\"{$term}\").");
+        if ($rules->isEnabled('avoid_term')) {
+            foreach ($rules->avoidTerms() as $term) {
+                if ($term !== '' && preg_match('/\b'.preg_quote($term, '/').'\b/i', $allText)) {
+                    $issues[] = $this->issue('avoid_term', "Remove site-forbidden term (\"{$term}\").");
+                }
             }
         }
 
