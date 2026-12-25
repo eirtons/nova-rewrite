@@ -28,12 +28,12 @@ class StockImageProcessorTest extends TestCase
 
         $result = $processor->processBinary($this->makePng(1600, 1000, 180, 190, 200), 'demo', 'public');
 
-        $this->assertSame(1280, $result['width']);
-        $this->assertSame(720, $result['height']);
+        $this->assertSame(800, $result['width']);
+        $this->assertSame(450, $result['height']);
         $this->assertCount(3, $result['variants']);
-        $this->assertArrayHasKey(1280, $result['variants']);
-        $this->assertArrayHasKey(768, $result['variants']);
-        $this->assertArrayHasKey(480, $result['variants']);
+        $this->assertArrayHasKey(800, $result['variants']);
+        $this->assertArrayHasKey(560, $result['variants']);
+        $this->assertArrayHasKey(320, $result['variants']);
 
         foreach ($result['variants'] as $width => $path) {
             Storage::disk('public')->assertExists($path);
@@ -41,6 +41,26 @@ class StockImageProcessorTest extends TestCase
             $this->assertSame($width, $size[0]);
             $this->assertSame((int) round($width * 9 / 16), $size[1]);
         }
+    }
+
+    public function test_supports_custom_variant_suffix_and_backfills_missing_variants(): void
+    {
+        Storage::fake('public');
+        $processor = new StockImageProcessor(variantSuffix: 'w');
+
+        $result = $processor->processBinary($this->makePng(1200, 800, 140, 160, 180), 'football', 'public');
+        $base = $result['path'];
+        $v560 = $processor->variantPath($base, 560);
+        $v320 = $processor->variantPath($base, 320);
+
+        $this->assertStringEndsWith('-560w.webp', $v560);
+        $this->assertStringEndsWith('-320w.webp', $v320);
+
+        Storage::disk('public')->delete([$v560, $v320]);
+        $this->assertSame(2, $processor->backfillVariants($base, 'public'));
+        Storage::disk('public')->assertExists($v560);
+        Storage::disk('public')->assertExists($v320);
+        $this->assertSame(0, $processor->backfillVariants($base, 'public'));
     }
 
     public function test_rejects_near_black_images(): void

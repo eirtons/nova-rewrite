@@ -12,12 +12,14 @@ use RuntimeException;
  * - 尺寸与像素安全校验（默认 >= 640x360 且 < 2500 万像素）
  * - EXIF 方向自动修正
  * - 中心 70% 区域亮度检测（过滤纯黑夜空/剪影图）
- * - 16:9 居中裁切并一次性输出多档 WebP（默认 1280/768/480）
+ * - 16:9 居中裁切并一次性输出多档 WebP（默认 800/560/320）
  */
 class StockImageProcessor
 {
     /** @var array<int, int> */
     private array $variants;
+
+    private string $variantSuffix;
 
     private int $minWidth;
 
@@ -26,18 +28,24 @@ class StockImageProcessor
     private int $maxPixels;
 
     /** @param array<int, int>|null $variants */
-    public function __construct(?array $variants = null, ?int $minWidth = null, ?int $minHeight = null, ?int $maxPixels = null)
-    {
+    public function __construct(
+        ?array $variants = null,
+        ?int $minWidth = null,
+        ?int $minHeight = null,
+        ?int $maxPixels = null,
+        ?string $variantSuffix = null,
+    ) {
         $cfg = (array) config('nova-rewrite.stock_images', []);
-        $this->variants = $variants ?? (array) ($cfg['variants'] ?? [1280 => 72, 768 => 72, 480 => 76]);
+        $this->variants = $variants ?? (array) ($cfg['variants'] ?? [800 => 74, 560 => 74, 320 => 78]);
         krsort($this->variants);
+        $this->variantSuffix = $variantSuffix ?? (string) ($cfg['variant_suffix'] ?? '');
         $this->minWidth = $minWidth ?? (int) ($cfg['min_width'] ?? 640);
         $this->minHeight = $minHeight ?? (int) ($cfg['min_height'] ?? 360);
         $this->maxPixels = $maxPixels ?? (int) ($cfg['max_pixels'] ?? 25000000);
     }
 
     /**
-     * 主档（最大宽度，默认 1280）直接用 basePath，其余档位在扩展名前追加 -{width}。
+     * 主档（最大宽度，默认 800）直接用 basePath，其余档位在扩展名前追加 -{width}{suffix}。
      */
     public function variantPath(string $basePath, int $width): string
     {
@@ -46,7 +54,47 @@ class StockImageProcessor
             return $basePath;
         }
 
-        return (string) preg_replace('/\.webp$/i', "-{$width}.webp", $basePath);
+        return (string) preg_replace('/\.webp$/i', "-{$width}{$this->variantSuffix}.webp", $basePath);
+    }
+
+    /**
+     * 为磁盘上既有的主档 WebP 补齐缺失的小尺寸响应式变体，返回本次新生成的变体数。
+     */
+    public function backfillVariants(string $basePath, string $diskName = 'public'): int
+    {
+        $disk = Storage::disk($diskName);
+        if (! str_ends_with(strtolower($basePath), '.webp') || ! $disk->exists($basePath)) {
+            return 0;
+        }
+
+        $primaryWidth = (int) array_key_first($this->variants);
+        $missing = [];
+        foreach ($this->variants as $width => $quality) {
+            $width = (int) $width;
+            if ($width !== $primaryWidth && ! $disk->exists($this->variantPath($basePath, $width))) {
+                $missing[$width] = (int) $quality;
+            }
+        }
+
+        if ($missing === []) {
+            return 0;
+        }
+
+        $originalMemory = $this->raiseMemoryLimit();
+
+        try {
+            $src = @imagecreatefromstring((string) $disk->get($basePath));
+            if ($src === false) {
+                return 0;
+            }
+
+            $written = $this->writeVariants($src, $basePath, $diskName, $missing);
+            imagedestroy($src);
+
+            return count($written);
+        } finally {
+            $this->restoreMemoryLimit($originalMemory);
+        }
     }
 
     /**
@@ -268,8 +316,11 @@ class StockImageProcessor
         return ($sum / $samples) < 22.0 || ($dark / $samples) >= 0.80;
     }
 
-    /** @return array<int, string> */
-    private function writeVariants(\GdImage $src, string $basePath, string $diskName): array
+    /**
+     * @param  array<int, int>|null  $targets
+     * @return array<int, string>
+     */
+    private function writeVariants(\GdImage $src, string $basePath, string $diskName, ?array $targets = null): array
     {
         $disk = Storage::disk($diskName);
         $srcW = imagesx($src);
@@ -286,7 +337,7 @@ class StockImageProcessor
         $y = (int) floor(($srcH - $cropH) / 2);
 
         $written = [];
-        foreach ($this->variants as $width => $quality) {
+        foreach ($targets ?? $this->variants as $width => $quality) {
             $width = (int) $width;
             $height = (int) round($width * 9 / 16);
             $dest = imagecreatetruecolor($width, $height);
