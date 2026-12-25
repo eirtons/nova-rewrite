@@ -95,9 +95,13 @@ class DownscaleStockImagesCommand extends Command
     private function discoverMainPaths(string $diskName, ?string $dir): array
     {
         if ($dir === null && Schema::hasTable('stock_images') && Schema::hasColumn('stock_images', 'path')) {
-            $paths = DB::table('stock_images')
-                ->whereNotNull('path')
-                ->distinct()
+            $query = DB::table('stock_images')->whereNotNull('path');
+            if (Schema::hasColumn('stock_images', 'id')) {
+                // 倒序优先处理最新入库图片，让首页与近期文章首轮更新即命中 800/560/320；
+                // 去重在 PHP 侧完成，兼容 MySQL 8 ONLY_FULL_GROUP_BY。
+                $query->orderByDesc('id');
+            }
+            $paths = $query
                 ->pluck('path')
                 ->map(fn ($p) => ltrim((string) $p, '/'))
                 ->all();

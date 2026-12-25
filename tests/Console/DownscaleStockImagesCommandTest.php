@@ -89,4 +89,29 @@ class DownscaleStockImagesCommandTest extends TestCase
         Storage::disk('public')->assertMissing('football/match-2026-480w.webp');
         Storage::disk('public')->assertMissing('football/match-2026-640.webp');
     }
+
+    public function test_prioritizes_newest_stock_images_first_under_limit(): void
+    {
+        Storage::fake('public');
+        Schema::dropIfExists('stock_images');
+        Schema::create('stock_images', function (Blueprint $table) {
+            $table->id();
+            $table->string('path');
+            $table->integer('width')->default(1280);
+            $table->integer('height')->default(720);
+        });
+
+        Storage::disk('public')->put('stock/oldest.webp', $this->makeWebp(1280, 720));
+        Storage::disk('public')->put('stock/newest.webp', $this->makeWebp(1280, 720));
+        DB::table('stock_images')->insert(['path' => 'stock/oldest.webp', 'width' => 1280, 'height' => 720]);
+        DB::table('stock_images')->insert(['path' => 'stock/newest.webp', 'width' => 1280, 'height' => 720]);
+
+        $this->artisan('nova-rewrite:downscale-stock-images --limit=1')
+            ->assertSuccessful();
+
+        $newestSize = getimagesizefromstring((string) Storage::disk('public')->get('stock/newest.webp'));
+        $oldestSize = getimagesizefromstring((string) Storage::disk('public')->get('stock/oldest.webp'));
+        $this->assertSame(800, $newestSize[0]);
+        $this->assertSame(1280, $oldestSize[0]);
+    }
 }
