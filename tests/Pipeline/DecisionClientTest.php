@@ -46,11 +46,11 @@ class DecisionClientTest extends TestCase
         Http::fake([
             'https://example.test/v1beta/decisions' => Http::response([
                 'answers' => [
-                    'is_us_audience' => ['probability' => 0.25],
-                    'is_on_topic' => ['probability' => 0.90],
-                    'is_adsense_safe' => ['probability' => 0.95],
-                    'is_original_media' => ['probability' => 0.40],
-                    'editorial_quality' => ['expectedScore' => 2.1],
+                    'is_us_audience' => ['noul' => 0.25, 'confidence' => 0.75, 'type' => 'noul'],
+                    'is_on_topic' => ['noul' => 0.90, 'confidence' => 0.90, 'type' => 'noul'],
+                    'is_adsense_safe' => ['noul' => 0.95, 'confidence' => 0.95, 'type' => 'noul'],
+                    'is_original_media' => ['noul' => 0.40, 'confidence' => 0.60, 'type' => 'noul'],
+                    'editorial_quality' => ['score' => 1.1, 'confidence' => 0.80, 'type' => 'score'],
                 ],
             ], 200),
         ]);
@@ -69,7 +69,7 @@ class DecisionClientTest extends TestCase
         $enf = $client->screenSource('UK promo post', 'Discount coupon code', 'US tech guides');
         $this->assertFalse($enf['passed']);
         $this->assertSame('enforce', $enf['mode']);
-        $this->assertStringContainsString('qual<3.2', (string) $enf['reason']);
+        $this->assertStringContainsString('qual<2.2', (string) $enf['reason']);
     }
 
     public function test_high_score_passes_under_enforce(): void
@@ -82,11 +82,11 @@ class DecisionClientTest extends TestCase
         Http::fake([
             'https://example.test/v1beta/decisions' => Http::response([
                 'answers' => [
-                    'is_us_audience' => ['probability' => 0.93],
-                    'is_on_topic' => ['probability' => 0.91],
-                    'is_adsense_safe' => ['probability' => 0.98],
-                    'is_original_media' => ['probability' => 0.89],
-                    'editorial_quality' => ['expectedScore' => 4.4],
+                    'is_us_audience' => ['noul' => 0.93, 'confidence' => 0.93, 'type' => 'noul'],
+                    'is_on_topic' => ['noul' => 0.91, 'confidence' => 0.91, 'type' => 'noul'],
+                    'is_adsense_safe' => ['noul' => 0.98, 'confidence' => 0.98, 'type' => 'noul'],
+                    'is_original_media' => ['noul' => 0.89, 'confidence' => 0.89, 'type' => 'noul'],
+                    'editorial_quality' => ['score' => 3.4, 'confidence' => 0.85, 'type' => 'score'],
                 ],
             ], 200),
         ]);
@@ -94,7 +94,7 @@ class DecisionClientTest extends TestCase
         $res = app(DecisionClient::class)->screenSource('US regulation update', 'Detailed factual summary...', 'US industry news');
         $this->assertTrue($res['passed']);
         $this->assertNull($res['reason']);
-        $this->assertSame(4.4, $res['scores']['qual']);
+        $this->assertSame(3.4, $res['scores']['qual']);
     }
 
     public function test_429_triggers_cooldown_and_fails_open_without_blocking_pipeline(): void

@@ -154,8 +154,14 @@ class DecisionClient
             ],
             'editorial_quality' => [
                 'type' => 'score',
-                'levels' => 5,
-                'instructions' => 'Rate source value for factual rewriting (1=thin/clickbait/PR, 5=fact-rich authoritative reporting).',
+                'instructions' => 'Rate source value for factual rewriting (0=spam/thin/PR, 4=fact-rich authoritative reporting).',
+                'criteria' => [
+                    'Spam, clickbait, scraped aggregation, or pure PR/promo',
+                    'Thin post with minimal verifiable facts',
+                    'Decent niche article with usable factual details',
+                    'Solid original reporting or analysis with clear facts',
+                    'Authoritative, fact-rich primary reporting',
+                ],
             ],
         ];
 
@@ -192,8 +198,8 @@ class DecisionClient
         if ($scores['orig'] < (float) ($merged['min_original_media'] ?? 0.70)) {
             $reasons[] = 'orig<'.($merged['min_original_media'] ?? 0.70);
         }
-        if ($scores['qual'] < (float) ($merged['min_editorial_quality'] ?? 3.2)) {
-            $reasons[] = 'qual<'.($merged['min_editorial_quality'] ?? 3.2);
+        if ($scores['qual'] < (float) ($merged['min_editorial_quality'] ?? 2.2)) {
+            $reasons[] = 'qual<'.($merged['min_editorial_quality'] ?? 2.2);
         }
 
         $rawPass = $reasons === [];
@@ -219,7 +225,7 @@ class DecisionClient
         }
 
         if (is_array($box)) {
-            foreach (['probability', 'prob', 'expectedScore', 'expected_score', 'score', 'value'] as $field) {
+            foreach (['noul', 'score', 'probability', 'prob', 'expectedScore', 'expected_score', 'value'] as $field) {
                 if (isset($box[$field]) && (is_int($box[$field]) || is_float($box[$field]))) {
                     return (float) $box[$field];
                 }

@@ -56,7 +56,7 @@ return [
             'min_on_topic' => 0.70,
             'min_adsense_safe' => 0.85,
             'min_original_media' => 0.70,
-            'min_editorial_quality' => 3.2,
+            'min_editorial_quality' => 2.2,
         ],
     ],
 
