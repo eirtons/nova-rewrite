@@ -24,6 +24,8 @@ class ContentDoctorCommand extends Command
             ['AI 网关地址', (string) $config->get('gateway.url')],
             ['默认模型路由', (string) $config->get('gateway.model')],
             ['AI API Key 来源', $config->secretSource('gateway.api_key')],
+            ['语义分诊开关', ((bool) $config->get('decision.enabled', false) ? '开' : '关').'（'.(string) $config->get('decision.mode', 'observe').'）'],
+            ['DECISION_API_KEY 来源', $config->secretSource('decision.api_key')],
             ['图库驱动', (string) $config->get('stock_images.driver', 'pixabay')],
             ['图库地址', filled($config->get('stock_images.url')) ? (string) $config->get('stock_images.url') : '默认官方地址'],
             ['IMAGE_API_KEY 来源', $config->secretSource('stock_images.api_key')],

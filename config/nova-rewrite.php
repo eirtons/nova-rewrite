@@ -38,6 +38,30 @@ return [
 
     /*
     |--------------------------------------------------------------------------
+    | 语义分诊网关默认值（Gemini Decisions API：零 output tokens，默认关闭）
+    | 仅做写稿前快速粗筛/风险过滤；密钥仅走 .env（DECISION_API_KEY / GEMINI_API_KEY），禁止入库。
+    |--------------------------------------------------------------------------
+    */
+    'decision' => [
+        'enabled' => filter_var(env('DECISION_ENABLED', false), FILTER_VALIDATE_BOOLEAN),
+        'mode' => env('DECISION_MODE') ?: 'observe', // observe | enforce
+        'url' => env('DECISION_API_URL') ?: 'https://generativelanguage.googleapis.com/v1beta/decisions',
+        'api_key' => env('DECISION_API_KEY') ?: (env('GEMINI_API_KEY') ?: null),
+        'model' => env('DECISION_MODEL') ?: 'gemini-decision-2',
+        'timeout' => (int) (env('DECISION_API_TIMEOUT') ?: 15),
+        'connect_timeout' => 5,
+        'cooldown_minutes' => (int) (env('DECISION_COOLDOWN_MINUTES') ?: 15),
+        'thresholds' => [
+            'min_us_audience' => 0.70,
+            'min_on_topic' => 0.70,
+            'min_adsense_safe' => 0.85,
+            'min_original_media' => 0.70,
+            'min_editorial_quality' => 3.2,
+        ],
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
     | 图库网关默认值（4 站统一使用 pixabay，commons 免 Key 兜底）
     | 后续换图库只需改 IMAGE_API_DRIVER / IMAGE_API_URL / IMAGE_API_KEY，业务站零改动。
     |--------------------------------------------------------------------------
