@@ -73,6 +73,21 @@ class StockImageProcessorTest extends TestCase
         $processor->processBinary($this->makePng(1280, 720, 5, 5, 5), 'demo', 'public');
     }
 
+    public function test_supports_explicit_base_path_for_fixed_target_storage(): void
+    {
+        Storage::fake('public');
+        $processor = new StockImageProcessor(variants: [1280 => 80, 768 => 72, 480 => 78], minWidth: 1280, minHeight: 720);
+
+        $result = $processor->processBinary($this->makePng(1280, 720, 120, 150, 180), 'stock', 'public', true, 'stock/fed-building.webp');
+
+        $this->assertSame('stock/fed-building.webp', $result['path']);
+        $this->assertSame(1280, $result['width']);
+        $this->assertSame(720, $result['height']);
+        Storage::disk('public')->assertExists('stock/fed-building.webp');
+        Storage::disk('public')->assertExists('stock/fed-building-768.webp');
+        Storage::disk('public')->assertExists('stock/fed-building-480.webp');
+    }
+
     public function test_rejects_too_small_images(): void
     {
         Storage::fake('public');

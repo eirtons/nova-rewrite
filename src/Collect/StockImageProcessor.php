@@ -107,6 +107,7 @@ class StockImageProcessor
         string $directory = 'stock',
         string $diskName = 'public',
         bool $rejectNearBlack = true,
+        ?string $basePath = null,
     ): array {
         $this->assertSafeFormat($bytes);
 
@@ -125,20 +126,28 @@ class StockImageProcessor
 
             $src = $this->fixOrientation($src, $bytes);
 
+            if (imagesx($src) < $this->minWidth || imagesy($src) < $this->minHeight) {
+                imagedestroy($src);
+                throw new RuntimeException("图片尺寸不合法：需至少 {$this->minWidth}×{$this->minHeight} 且小于 {$this->maxPixels} 像素");
+            }
+
             if ($rejectNearBlack && $this->isNearBlack($src)) {
                 imagedestroy($src);
                 throw new RuntimeException('图片中心区域过暗，跳过入库');
             }
 
-            $dir = trim($directory, '/');
-            $basePath = ($dir !== '' ? $dir.'/' : '').Str::uuid().'.webp';
-            $written = $this->writeVariants($src, $basePath, $diskName);
+            $targetPath = $basePath !== null ? ltrim($basePath, '/') : '';
+            if ($targetPath === '') {
+                $dir = trim($directory, '/');
+                $targetPath = ($dir !== '' ? $dir.'/' : '').Str::uuid().'.webp';
+            }
+            $written = $this->writeVariants($src, $targetPath, $diskName);
             imagedestroy($src);
 
             $primaryWidth = (int) array_key_first($this->variants);
 
             return [
-                'path' => $basePath,
+                'path' => $targetPath,
                 'variants' => $written,
                 'width' => $primaryWidth,
                 'height' => (int) round($primaryWidth * 9 / 16),
@@ -244,6 +253,9 @@ class StockImageProcessor
         }
         if (str_contains($mime, 'avif') && ! function_exists('imagecreatefromavif')) {
             throw new RuntimeException('当前 GD 不支持 AVIF 图片解码');
+        }
+        if ($mime !== '' && ! in_array($mime, ['image/jpeg', 'image/png', 'image/webp', 'image/avif'], true)) {
+            throw new RuntimeException("不支持的图片 MIME 类型：{$mime}");
         }
     }
 
