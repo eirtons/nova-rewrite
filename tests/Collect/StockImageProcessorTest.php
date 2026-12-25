@@ -97,4 +97,18 @@ class StockImageProcessorTest extends TestCase
         $this->expectExceptionMessage('图片尺寸不合法');
         $processor->processBinary($this->makePng(400, 300, 180, 190, 200), 'demo', 'public');
     }
+
+    public function test_supports_named_variant_aliases_like_md_and_sm(): void
+    {
+        Storage::fake('public');
+        $processor = new StockImageProcessor(variantAliases: [560 => 'md', 320 => 'sm']);
+
+        $result = $processor->processBinary($this->makePng(1200, 800, 150, 170, 190), 'stock/food', 'public');
+        $base = $result['path'];
+
+        $this->assertStringEndsWith('-md.webp', $processor->variantPath($base, 560));
+        $this->assertStringEndsWith('-sm.webp', $processor->variantPath($base, 320));
+        Storage::disk('public')->assertExists($processor->variantPath($base, 560));
+        Storage::disk('public')->assertExists($processor->variantPath($base, 320));
+    }
 }

@@ -55,6 +55,7 @@ return [
             320 => 78,
         ],
         'variant_suffix' => '',
+        'variant_aliases' => [], // 可选宽度别名映射，如 [560 => 'md', 320 => 'sm'] 生成 foo-md.webp / foo-sm.webp
         'min_width' => 640,
         'min_height' => 360,
         'max_pixels' => 25000000,

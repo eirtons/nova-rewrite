@@ -21,37 +21,51 @@ class StockImageProcessor
 
     private string $variantSuffix;
 
+    /** @var array<int, string> */
+    private array $variantAliases;
+
     private int $minWidth;
 
     private int $minHeight;
 
     private int $maxPixels;
 
-    /** @param array<int, int>|null $variants */
+    /**
+     * @param  array<int, int>|null  $variants
+     * @param  array<int, string>|null  $variantAliases
+     */
     public function __construct(
         ?array $variants = null,
         ?int $minWidth = null,
         ?int $minHeight = null,
         ?int $maxPixels = null,
         ?string $variantSuffix = null,
+        ?array $variantAliases = null,
     ) {
         $cfg = (array) config('nova-rewrite.stock_images', []);
         $this->variants = $variants ?? (array) ($cfg['variants'] ?? [800 => 74, 560 => 74, 320 => 78]);
         krsort($this->variants);
         $this->variantSuffix = $variantSuffix ?? (string) ($cfg['variant_suffix'] ?? '');
+        $this->variantAliases = $variantAliases ?? (array) ($cfg['variant_aliases'] ?? []);
         $this->minWidth = $minWidth ?? (int) ($cfg['min_width'] ?? 640);
         $this->minHeight = $minHeight ?? (int) ($cfg['min_height'] ?? 360);
         $this->maxPixels = $maxPixels ?? (int) ($cfg['max_pixels'] ?? 25000000);
     }
 
     /**
-     * 主档（最大宽度，默认 800）直接用 basePath，其余档位在扩展名前追加 -{width}{suffix}。
+     * 主档（最大宽度，默认 800）直接用 basePath；若配置了 variant_aliases（如 560=>'md'）优先使用别名，
+     * 否则在扩展名前追加 -{width}{suffix}。
      */
     public function variantPath(string $basePath, int $width): string
     {
         $primaryWidth = (int) array_key_first($this->variants);
         if ($width === $primaryWidth) {
             return $basePath;
+        }
+
+        $alias = trim((string) ($this->variantAliases[$width] ?? ''), '-');
+        if ($alias !== '') {
+            return (string) preg_replace('/\.webp$/i', "-{$alias}.webp", $basePath);
         }
 
         return (string) preg_replace('/\.webp$/i', "-{$width}{$this->variantSuffix}.webp", $basePath);

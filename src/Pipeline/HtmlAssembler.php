@@ -41,6 +41,8 @@ class HtmlAssembler
         '/s\.w\.org\/images\/core\/emoji\//i',
         '/\/wp-includes\/images\/smilies\//i',
         '/gravatar\.com\/avatar\//i',
+        '/[?&]thumb_prefix=headshot/i',
+        '/image_handler\.aspx[^"\']*image_path=(?:&|$)/i',
         '/\.gif(\?|$)/i',
         '/\.svg(\?|$)/i',
     ];

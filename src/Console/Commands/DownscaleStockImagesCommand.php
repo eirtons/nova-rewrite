@@ -79,7 +79,7 @@ class DownscaleStockImagesCommand extends Command
 
             if ($canSyncSize && $res['width'] > 0 && $res['height'] > 0) {
                 DB::table('stock_images')
-                    ->where('path', $path)
+                    ->whereIn('path', [$path, '/'.ltrim($path, '/')])
                     ->update(['width' => $res['width'], 'height' => $res['height']]);
             }
         }
