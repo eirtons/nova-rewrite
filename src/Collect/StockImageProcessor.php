@@ -98,6 +98,118 @@ class StockImageProcessor
     }
 
     /**
+     * 将磁盘上既有主图原地降档至当前档位（默认 800/560/320），补齐缺失新变体并清理旧档位残留（如 -768/-480）。
+     * 已达标且无残留时直接跳过，幂等且开销极低。
+     *
+     * @param  list<int>  $legacyWidths
+     * @return array{changed: bool, downscaled: bool, variants_written: int, legacy_deleted: int, width: int, height: int}
+     */
+    public function downscaleToTiers(
+        string $basePath,
+        string $diskName = 'public',
+        array $legacyWidths = [480, 640, 768, 1280],
+        bool $dryRun = false,
+    ): array {
+        $noop = ['changed' => false, 'downscaled' => false, 'variants_written' => 0, 'legacy_deleted' => 0, 'width' => 0, 'height' => 0];
+        $disk = Storage::disk($diskName);
+        if (! str_ends_with(strtolower($basePath), '.webp') || ! $disk->exists($basePath)) {
+            return $noop;
+        }
+
+        $bytes = (string) $disk->get($basePath);
+        $size = @getimagesizefromstring($bytes);
+        if (! is_array($size) || ($size[0] ?? 0) <= 0 || ($size[1] ?? 0) <= 0) {
+            return $noop;
+        }
+
+        $origW = (int) $size[0];
+        $origH = (int) $size[1];
+        $primaryWidth = (int) array_key_first($this->variants);
+        $primaryHeight = (int) round($primaryWidth * 9 / 16);
+        $needsDownscale = $origW > $primaryWidth;
+
+        $targetPaths = [];
+        $missing = [];
+        foreach ($this->variants as $width => $quality) {
+            $width = (int) $width;
+            $path = $this->variantPath($basePath, $width);
+            $targetPaths[$path] = true;
+            if ($width !== $primaryWidth && ! $disk->exists($path)) {
+                $missing[$width] = (int) $quality;
+            }
+        }
+
+        $staleLegacy = [];
+        foreach ($legacyWidths as $lw) {
+            foreach (['', 'w'] as $suffix) {
+                $candidate = (string) preg_replace('/\.webp$/i', "-{$lw}{$suffix}.webp", $basePath);
+                if (! isset($targetPaths[$candidate]) && $candidate !== $basePath && $disk->exists($candidate)) {
+                    $staleLegacy[$candidate] = true;
+                }
+            }
+        }
+        $stalePaths = array_keys($staleLegacy);
+
+        if (! $needsDownscale && $missing === [] && $stalePaths === []) {
+            return [
+                'changed' => false,
+                'downscaled' => false,
+                'variants_written' => 0,
+                'legacy_deleted' => 0,
+                'width' => $origW,
+                'height' => $origH,
+            ];
+        }
+
+        $finalW = $needsDownscale ? $primaryWidth : $origW;
+        $finalH = $needsDownscale ? $primaryHeight : $origH;
+
+        if ($dryRun) {
+            return [
+                'changed' => true,
+                'downscaled' => $needsDownscale,
+                'variants_written' => $needsDownscale ? count($this->variants) : count($missing),
+                'legacy_deleted' => count($stalePaths),
+                'width' => $finalW,
+                'height' => $finalH,
+            ];
+        }
+
+        $writtenCount = 0;
+        if ($needsDownscale || $missing !== []) {
+            $originalMemory = $this->raiseMemoryLimit();
+            try {
+                $src = @imagecreatefromstring($bytes);
+                if ($src === false) {
+                    return $noop;
+                }
+
+                $targets = $needsDownscale ? $this->variants : $missing;
+                $written = $this->writeVariants($src, $basePath, $diskName, $targets);
+                imagedestroy($src);
+                $writtenCount = count($written);
+            } finally {
+                $this->restoreMemoryLimit($originalMemory);
+            }
+        }
+
+        $deletedCount = 0;
+        if ($stalePaths !== []) {
+            $disk->delete($stalePaths);
+            $deletedCount = count($stalePaths);
+        }
+
+        return [
+            'changed' => true,
+            'downscaled' => $needsDownscale,
+            'variants_written' => $writtenCount,
+            'legacy_deleted' => $deletedCount,
+            'width' => $finalW,
+            'height' => $finalH,
+        ];
+    }
+
+    /**
      * 处理二进制图片并写入指定 disk 的 3 档响应式 WebP。
      *
      * @return array{path: string, variants: array<int, string>, width: int, height: int}

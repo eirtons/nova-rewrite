@@ -12,6 +12,7 @@ use Inova\NovaRewrite\Collect\StockImageClient;
 use Inova\NovaRewrite\Collect\StockImageProcessor;
 use Inova\NovaRewrite\Console\Commands\ContentDoctorCommand;
 use Inova\NovaRewrite\Console\Commands\ContentInstallCommand;
+use Inova\NovaRewrite\Console\Commands\DownscaleStockImagesCommand;
 use Inova\NovaRewrite\Pipeline\AiClient;
 use Inova\NovaRewrite\Pipeline\ArticleRenderer;
 use Inova\NovaRewrite\Pipeline\DripScheduler;
@@ -46,6 +47,7 @@ class NovaRewriteServiceProvider extends ServiceProvider
             $this->commands([
                 ContentDoctorCommand::class,
                 ContentInstallCommand::class,
+                DownscaleStockImagesCommand::class,
             ]);
 
             $this->publishes([
