@@ -15,7 +15,6 @@ use Inova\NovaRewrite\Console\Commands\ContentInstallCommand;
 use Inova\NovaRewrite\Console\Commands\DownscaleStockImagesCommand;
 use Inova\NovaRewrite\Pipeline\AiClient;
 use Inova\NovaRewrite\Pipeline\ArticleRenderer;
-use Inova\NovaRewrite\Pipeline\DecisionClient;
 use Inova\NovaRewrite\Pipeline\DripScheduler;
 use Inova\NovaRewrite\Pipeline\HtmlAssembler;
 use Inova\NovaRewrite\Rules\RuleSet;
@@ -30,7 +29,6 @@ class NovaRewriteServiceProvider extends ServiceProvider
         $this->app->singleton(ContentConfig::class);
         $this->app->singleton(RuleSet::class);
         $this->app->singleton(AiClient::class);
-        $this->app->singleton(DecisionClient::class);
         $this->app->singleton(ArticleRenderer::class);
         $this->app->singleton(DripScheduler::class);
         $this->app->singleton(HtmlAssembler::class);
