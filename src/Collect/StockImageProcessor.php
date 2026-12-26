@@ -154,12 +154,23 @@ class StockImageProcessor
         }
 
         $staleLegacy = [];
-        foreach ($legacyWidths as $lw) {
-            foreach (['', 'w'] as $suffix) {
-                $candidate = (string) preg_replace('/\.webp$/i', "-{$lw}{$suffix}.webp", $basePath);
-                if (! isset($targetPaths[$candidate]) && $candidate !== $basePath && $disk->exists($candidate)) {
-                    $staleLegacy[$candidate] = true;
-                }
+        $candidateSuffixes = [];
+        foreach (array_unique(array_merge($legacyWidths, array_map('intval', array_keys($this->variants)))) as $lw) {
+            if ($lw === $primaryWidth) {
+                continue;
+            }
+            $candidateSuffixes[] = (string) $lw;
+            $candidateSuffixes[] = $lw.'w';
+        }
+        foreach (array_merge(['md', 'sm'], array_values($this->variantAliases)) as $alias) {
+            if ($alias !== '') {
+                $candidateSuffixes[] = $alias;
+            }
+        }
+        foreach (array_unique($candidateSuffixes) as $token) {
+            $candidate = (string) preg_replace('/\.webp$/i', "-{$token}.webp", $basePath);
+            if (! isset($targetPaths[$candidate]) && $candidate !== $basePath && $disk->exists($candidate)) {
+                $staleLegacy[$candidate] = true;
             }
         }
         $stalePaths = array_keys($staleLegacy);

@@ -39,10 +39,6 @@ class ContentConfig
         'pace.window_end' => ['env' => ['CONTENT_WINDOW_END'], 'type' => 'integer'],
         'pace.fast_extract_limit' => ['env' => ['CONTENT_FAST_EXTRACT_LIMIT'], 'type' => 'integer'],
         'pace.fast_write_limit' => ['env' => ['CONTENT_FAST_WRITE_LIMIT'], 'type' => 'integer'],
-        'drip.enabled' => ['env' => ['DRIP_ENABLED'], 'type' => 'boolean'],
-        'drip.daily_limit' => ['env' => ['DRIP_DAILY_LIMIT'], 'type' => 'integer'],
-        'drip.window_start' => ['env' => ['DRIP_WINDOW_START'], 'type' => 'integer'],
-        'drip.window_end' => ['env' => ['DRIP_WINDOW_END'], 'type' => 'integer'],
     ];
 
     public function __construct(
@@ -122,11 +118,6 @@ class ContentConfig
     public function fastFill(): bool
     {
         return (bool) $this->get('fast_fill', false);
-    }
-
-    public function dripEnabled(): bool
-    {
-        return (bool) $this->get('drip.enabled', false);
     }
 
     public function gateMode(): string

@@ -23,7 +23,7 @@ class ArticleRenderer
     }
 
     /** @return array{html: string, toc: list<array{id: string, label: string}>} */
-    public function render(string $bodyHtml): array
+    public function render(string $bodyHtml, bool $optimizeImages = true): array
     {
         $toc = [];
         $used = [];
@@ -53,6 +53,10 @@ class ArticleRenderer
         }, $bodyHtml);
 
         $html = (string) preg_replace('#(?<!tablewrap">)<table\b(.*?)</table>#is', '<div class="tablewrap"><table$1</table></div>', $html);
+
+        if ($optimizeImages) {
+            $html = self::optimizeInlineImages($html);
+        }
 
         return ['html' => $html, 'toc' => $toc];
     }

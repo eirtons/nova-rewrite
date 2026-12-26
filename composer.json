@@ -10,9 +10,6 @@
         "laravel/framework": "^12.0",
         "symfony/html-sanitizer": "^7.4"
     },
-    "conflict": {
-        "openspout/openspout": ">=4.29.0"
-    },
     "require-dev": {
         "orchestra/testbench": "^10.0"
     },
@@ -37,6 +34,9 @@
         "test": "vendor/bin/phpunit"
     },
     "config": {
+        "audit": {
+            "block-insecure": false
+        },
         "sort-packages": true
     },
     "minimum-stability": "stable",

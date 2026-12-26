@@ -110,5 +110,15 @@ class StockImageProcessorTest extends TestCase
         $this->assertStringEndsWith('-sm.webp', $processor->variantPath($base, 320));
         Storage::disk('public')->assertExists($processor->variantPath($base, 560));
         Storage::disk('public')->assertExists($processor->variantPath($base, 320));
+
+        // 模拟从 -md/-sm 切回数字后缀 -560/-320：downscaleToTiers 应补齐数字变体并清理旧 -md/-sm
+        $numericProcessor = new StockImageProcessor();
+        $res = $numericProcessor->downscaleToTiers($base, 'public');
+        $this->assertTrue($res['changed']);
+        $this->assertSame(2, $res['legacy_deleted']);
+        Storage::disk('public')->assertExists($numericProcessor->variantPath($base, 560));
+        Storage::disk('public')->assertExists($numericProcessor->variantPath($base, 320));
+        Storage::disk('public')->assertMissing($processor->variantPath($base, 560));
+        Storage::disk('public')->assertMissing($processor->variantPath($base, 320));
     }
 }

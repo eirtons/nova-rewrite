@@ -3,11 +3,9 @@
 namespace Inova\NovaRewrite\Filament\Pages;
 
 use BackedEnum;
-use Closure;
 use Filament\Forms\Components\Placeholder;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\TextInput;
-use Filament\Forms\Components\Toggle;
 use Filament\Forms\Components\ViewField;
 use Filament\Notifications\Notification;
 use Filament\Pages\Page;
@@ -20,7 +18,6 @@ use Filament\Support\Icons\Heroicon;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\HtmlString;
-use Inova\NovaRewrite\Pipeline\DripScheduler;
 use Inova\NovaRewrite\Rules\RuleSet;
 use Inova\NovaRewrite\Rules\Wordlists;
 use Inova\NovaRewrite\Support\ContentConfig;
@@ -50,20 +47,11 @@ class ContentEngineSettingsPage extends Page implements HasSchemas
 
     public ?array $data = [];
 
-    private static ?Closure $nextDripAtResolver = null;
-
-    /** 注册宿主自定义“下次预计放稿时刻”查询器（返回 CarbonInterface|string|null）。 */
-    public static function resolveNextDripAtUsing(?Closure $resolver): void
-    {
-        self::$nextDripAtResolver = $resolver;
-    }
-
     public static function getNavigationBadge(): ?string
     {
         $cfg = app(ContentConfig::class);
 
         return match (true) {
-            $cfg->paused() && $cfg->dripEnabled() => '缓释中',
             $cfg->paused() => '已暂停',
             ! $cfg->enforcing() => '观察模式',
             $cfg->fastFill() => '快速写稿',
@@ -76,7 +64,6 @@ class ContentEngineSettingsPage extends Page implements HasSchemas
         $cfg = app(ContentConfig::class);
 
         return match (true) {
-            $cfg->paused() && $cfg->dripEnabled() => 'info',
             $cfg->paused() => 'danger',
             default => 'warning',
         };
@@ -97,10 +84,6 @@ class ContentEngineSettingsPage extends Page implements HasSchemas
             'window_end' => (int) $cfg->get('pace.window_end', 23),
             'fast_extract_limit' => (int) $cfg->get('pace.fast_extract_limit', 6),
             'fast_write_limit' => (int) $cfg->get('pace.fast_write_limit', 3),
-            'drip_enabled' => $cfg->dripEnabled(),
-            'drip_daily_limit' => (int) $cfg->get('drip.daily_limit', 12),
-            'drip_window_start' => (int) $cfg->get('drip.window_start', 8),
-            'drip_window_end' => (int) $cfg->get('drip.window_end', 22),
             'gateway_timeout' => (int) $cfg->get('gateway.timeout', 120),
             'gateway_cooldown_minutes' => (int) $cfg->get('gateway.cooldown_minutes', 15),
             'gen_temperature' => (float) $cfg->get('gateway.sampling.generation.temperature', 0.55),
@@ -150,34 +133,6 @@ class ContentEngineSettingsPage extends Page implements HasSchemas
                                 ->helperText('单轮连续写稿'),
                         ]),
                 ]),
-            Section::make('库存缓释发布')
-                ->description('按时间段随机间隔公开已有草稿（不调 AI）')
-                ->columns(3)
-                ->schema([
-                    Toggle::make('drip_enabled')->label('启用库存缓释发布')->onColor('info')->live()
-                        ->afterStateUpdated(fn (bool $state) => $this->saveSwitch('drip.enabled', $state, $state ? '库存缓释发布已开启' : '库存缓释发布已关闭'))
-                        ->columnSpanFull(),
-                    TextInput::make('drip_daily_limit')->label('每日缓释上限')
-                        ->integer()->minValue(1)->maxValue(200)->required()->live(onBlur: true)
-                        ->afterStateUpdated(fn ($state) => $this->saveNumberField('drip_daily_limit', 'drip.daily_limit', $state, 'integer', 1, 200, '每日缓释上限已保存'))
-                        ->helperText('与站点每日上限取较小值')
-                        ->visible(fn ($get) => (bool) $get('drip_enabled')),
-                    TextInput::make('drip_window_start')->label(fn () => $this->formatWindowHourLabel(false, null, '放稿'))
-                        ->integer()->minValue(0)->maxValue(23)->required()->live(debounce: 500)
-                        ->afterStateUpdated(fn ($state) => $this->saveWindowHour('drip_window_start', 'drip.window_start', 'drip.window_end', $state, false, '放稿开始时间已保存'))
-                        ->helperText(fn ($get) => $this->formatWindowHourHelper($get('drip_window_start'), false))
-                        ->visible(fn ($get) => (bool) $get('drip_enabled')),
-                    TextInput::make('drip_window_end')->label(fn () => $this->formatWindowHourLabel(true, null, '放稿'))
-                        ->integer()->minValue(1)->maxValue(24)->required()->live(debounce: 500)
-                        ->afterStateUpdated(fn ($state) => $this->saveWindowHour('drip_window_end', 'drip.window_end', 'drip.window_start', $state, true, '放稿结束时间已保存'))
-                        ->helperText(fn ($get) => $this->formatWindowHourHelper($get('drip_window_end'), true))
-                        ->visible(fn ($get) => (bool) $get('drip_enabled')),
-                    Placeholder::make('drip_next_at')
-                        ->hiddenLabel()
-                        ->columnSpanFull()
-                        ->visible(fn ($get) => (bool) $get('drip_enabled'))
-                        ->content(fn () => $this->renderNextDripAt()),
-                ]),
             Section::make('采样与超时')
                 ->description('仅影响写正文阶段；抽取/核验固定 0.2，修订固定 0.35')
                 ->columns(4)
@@ -212,7 +167,7 @@ class ContentEngineSettingsPage extends Page implements HasSchemas
 
     private function formatWindowHourLabel(bool $exclusive, ?string $tz = null, string $action = ''): string
     {
-        $tz ??= (string) app(ContentConfig::class)->get('drip.timezone', 'UTC');
+        $tz ??= 'UTC';
         $tzLabel = $this->shortTimezone($tz);
         $prefix = $exclusive ? '结束时间（' : '开始时间（';
 
@@ -232,7 +187,7 @@ class ContentEngineSettingsPage extends Page implements HasSchemas
 
     private function formatWindowHourHelper(mixed $rawHour, bool $exclusive, ?string $tz = null): ?string
     {
-        $tz ??= (string) app(ContentConfig::class)->get('drip.timezone', 'UTC');
+        $tz ??= 'UTC';
         $suffix = $exclusive ? '（不含）' : '';
 
         if ($tz === 'Asia/Shanghai') {
@@ -259,69 +214,6 @@ class ContentEngineSettingsPage extends Page implements HasSchemas
         };
 
         return '北京 '.$prefix.$beijing->format('H:i').$suffix;
-    }
-
-    private function renderNextDripAt(?\Carbon\CarbonInterface $now = null): HtmlString
-    {
-        $cfg = app(ContentConfig::class);
-        $tz = (string) $cfg->get('drip.timezone', 'UTC');
-        $raw = self::$nextDripAtResolver !== null
-            ? (self::$nextDripAtResolver)()
-            : app(DripScheduler::class)->nextReleaseAt();
-
-        if ($raw === null || $raw === '') {
-            $localNow = ($now !== null ? Carbon::instance($now) : Carbon::now($tz))->setTimezone($tz);
-            $start = max(0, min(23, (int) $cfg->get('drip.window_start', 8)));
-            $end = max(1, min(24, (int) $cfg->get('drip.window_end', 22)));
-
-            if (! $this->isInDripWindow($localNow, $start, $end)) {
-                $nextOpen = $this->nextDripWindowStart($localNow, $start, $end);
-                $label = $this->formatTimeWithBeijing($nextOpen, $tz);
-
-                return new HtmlString('<span style="font-size:13px;color:#475569;font-weight:500;">当前未到放稿时间段，预计 '.e($label).'开启并自动排期</span>');
-            }
-
-            return new HtmlString('<span style="font-size:13px;color:#6b7280;">已进入放稿时间段，等待下次调度排期（若持续为空，请检查待发草稿或今日上限）</span>');
-        }
-
-        $time = $raw instanceof \Carbon\CarbonInterface
-            ? Carbon::instance($raw)->setTimezone($tz)
-            : Carbon::parse((string) $raw)->setTimezone($tz);
-
-        return new HtmlString('<span style="font-size:13px;color:#0369a1;font-weight:500;">下次预计放稿：'.e($this->formatTimeWithBeijing($time, $tz)).'</span>');
-    }
-
-    private function formatTimeWithBeijing(Carbon $time, string $tz): string
-    {
-        if ($tz === 'Asia/Shanghai') {
-            return $time->format('Y-m-d H:i').' 北京时间';
-        }
-
-        $beijing = $time->copy()->setTimezone('Asia/Shanghai')->format('m-d H:i');
-
-        return $time->format('Y-m-d H:i').' '.$this->shortTimezone($tz, $time).'（北京时间 '.$beijing.'）';
-    }
-
-    private function isInDripWindow(Carbon $now, int $start, int $end): bool
-    {
-        $hour = (int) $now->format('G');
-        if ($start === $end) {
-            return true;
-        }
-
-        return $start < $end
-            ? ($hour >= $start && $hour < $end)
-            : ($hour >= $start || $hour < $end);
-    }
-
-    private function nextDripWindowStart(Carbon $now, int $start, int $end): Carbon
-    {
-        $todayStart = $now->copy()->startOfDay()->addHours($start);
-        if ($start < $end && (int) $now->format('G') >= $end) {
-            return $todayStart->addDay();
-        }
-
-        return $todayStart;
     }
 
     private function renderRulesList(string $mode): HtmlString
@@ -519,9 +411,6 @@ class ContentEngineSettingsPage extends Page implements HasSchemas
             'window_end' => 'pace.window_end',
             'fast_extract_limit' => 'pace.fast_extract_limit',
             'fast_write_limit' => 'pace.fast_write_limit',
-            'drip_daily_limit' => 'drip.daily_limit',
-            'drip_window_start' => 'drip.window_start',
-            'drip_window_end' => 'drip.window_end',
             'gateway_timeout' => 'gateway.timeout',
             'gateway_cooldown_minutes' => 'gateway.cooldown_minutes',
         ] as $field => $configKey) {
@@ -529,7 +418,6 @@ class ContentEngineSettingsPage extends Page implements HasSchemas
                 $cfg->set($configKey, (int) $state[$field], 'integer');
             }
         }
-        $cfg->set('drip.enabled', (bool) $state['drip_enabled'], 'boolean');
         $cfg->set('gateway.sampling.generation.temperature', (float) $state['gen_temperature'], 'string');
         $cfg->set('gateway.sampling.generation.frequency_penalty', (float) $state['gen_frequency_penalty'], 'string');
         $cfg->set('gate_mode', (string) $state['gate_mode'], 'string');

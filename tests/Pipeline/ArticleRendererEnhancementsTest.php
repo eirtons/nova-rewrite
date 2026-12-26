@@ -90,5 +90,10 @@ class ArticleRendererEnhancementsTest extends TestCase
 
         $this->assertTrue(HtmlAssembler::isInvalidImageUrl('https://x.com/a?thumb_prefix=headshot'));
         $this->assertTrue(HtmlAssembler::isInvalidImageUrl('/common/controls/image_handler.aspx?image_path='));
+
+        $rendered = (new ArticleRenderer())->render('<h2>Overview</h2><p><img src="https://cdn.example.com/photo.jpg" alt="p" fetchpriority="high"></p>');
+        $this->assertStringContainsString('<h2 id="overview">Overview</h2>', $rendered['html']);
+        $this->assertStringNotContainsString('fetchpriority', $rendered['html']);
+        $this->assertStringContainsString('loading="lazy"', $rendered['html']);
     }
 }

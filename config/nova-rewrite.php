@@ -100,24 +100,6 @@ return [
 
     /*
     |--------------------------------------------------------------------------
-    | 库存缓释发布默认值（与 AI 自动写稿暂停开关解耦）
-    | 仅控制放稿节奏与随机间隔，不绑定各站点 articles 表结构。
-    |--------------------------------------------------------------------------
-    */
-    'drip' => [
-        'enabled' => filter_var(env('DRIP_ENABLED', false), FILTER_VALIDATE_BOOLEAN),
-        'daily_limit' => (int) (env('DRIP_DAILY_LIMIT') ?: 12),
-        'window_start' => env('DRIP_WINDOW_START') !== null && env('DRIP_WINDOW_START') !== ''
-            ? (int) env('DRIP_WINDOW_START')
-            : 8,
-        'window_end' => env('DRIP_WINDOW_END') !== null && env('DRIP_WINDOW_END') !== ''
-            ? (int) env('DRIP_WINDOW_END')
-            : 22,
-        'timezone' => 'UTC',
-    ],
-
-    /*
-    |--------------------------------------------------------------------------
     | 门禁模式与默认阈值（新规则/新站可先设 observe 只记录不拦截）
     |--------------------------------------------------------------------------
     */
