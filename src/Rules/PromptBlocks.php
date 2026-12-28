@@ -42,6 +42,12 @@ TEXT;
 TEXT;
     }
 
+    /** 先放所有宿主共享的规则，链接策略、垂类说明与站点设置排在后面。 */
+    public static function writerPrefix(bool $allowInternalLinks = false): string
+    {
+        return self::headlineCraftBlock()."\n\n".self::antiHomogenizationBlock($allowInternalLinks);
+    }
+
     public static function headlineCraftBlock(): string
     {
         return <<<'TEXT'

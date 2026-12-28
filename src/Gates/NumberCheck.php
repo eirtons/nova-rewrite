@@ -35,6 +35,34 @@ class NumberCheck
         );
     }
 
+    /** 用可疑句中的共同词优先挑选含数字的原文证据；不把待核实的数字当作匹配条件。 */
+    public function evidence(string $draft, string $facts): array
+    {
+        $split = static fn (string $text) => preg_split('/(?<=[.!?])\s+|\R/u', TextTools::blockPlainText($text), -1, PREG_SPLIT_NO_EMPTY) ?: [];
+        $terms = static function (string $text): array {
+            preg_match_all('/[a-z]{4,}/', strtolower($text), $matches);
+
+            return array_unique($matches[0]);
+        };
+        $allowed = $this->figures($facts, true);
+        $keywords = [];
+        foreach ($split($draft) as $sentence) {
+            if (array_diff($this->figures($sentence, false), $allowed)) {
+                $keywords = array_merge($keywords, $terms($sentence));
+            }
+        }
+
+        $scores = [];
+        foreach ($split($facts) as $sentence) {
+            if (mb_strlen($sentence) <= 600 && $this->figures($sentence, true)) {
+                $scores[$sentence] = count(array_intersect($terms($sentence), $keywords));
+            }
+        }
+        arsort($scores);
+
+        return array_map('strval', array_slice(array_keys($scores), 0, 4));
+    }
+
     /** @return list<string> */
     private function figures(string $s, bool $expandDates): array
     {

@@ -6,7 +6,6 @@ use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\RequestException;
 use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Cache;
-use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use Inova\NovaRewrite\Rules\Wordlists;
@@ -14,7 +13,7 @@ use Inova\NovaRewrite\Support\ContentConfig;
 use RuntimeException;
 
 /**
- * 统一 AI 网关客户端（OpenAI chat/completions 协议，json_object 输出）。
+ * 统一 AI 网关客户端，支持 Chat Completions、Responses 和 Anthropic Messages。
  * 默认接入 Magpie 网关；所有参数经 ContentConfig 读取（后台 DB -> config/nova-rewrite.php）。
  */
 class AiClient
@@ -51,6 +50,18 @@ class AiClient
     /** @return array<string, mixed> */
     public function json(string $instructions, array $input, int $maxTokens = 8000, ?string $model = null, ?string $stage = null): array
     {
+        return $this->runJson($instructions, $input, $maxTokens, $model, $stage, false);
+    }
+
+    /** 遵守站点冷却和超时，不重试网络故障，不透传模型原文。 */
+    public function jsonOnce(string $instructions, array $input, int $maxTokens = 8000, string $stage = 'generation'): array
+    {
+        return $this->runJson($instructions, $input, $maxTokens, null, $stage, true);
+    }
+
+    private function runJson(string $instructions, array $input, int $maxTokens, ?string $model, ?string $stage, bool $singleAttempt): array
+    {
+        $this->lastUsage = null;
         $cfg = $this->config();
         throw_unless($this->enabled(), RuntimeException::class, 'AI 网关未启用或未配置 API Key（请在 .env 中配置 REWRITE_API_KEY）。');
 
@@ -59,62 +70,102 @@ class AiClient
             : ($stage === 'extraction' && filled($cfg->get('gateway.extract_model'))
                 ? (string) $cfg->get('gateway.extract_model')
                 : (string) $cfg->get('gateway.model', 'rewrite-default'));
-        $cooldownMinutes = max(1, (int) $cfg->get('gateway.cooldown_minutes', 15));
-        $timeout = self::STAGE_TIMEOUTS[$stage ?? ''] ?? (int) $cfg->get('gateway.timeout', 120);
+        $gateway = new GatewayRequest((string) $cfg->get('gateway.url'), (string) $cfg->get('gateway.api_key'), $resolvedModel);
+        $timeout = (int) $cfg->get('gateway.timeout', 120);
+        $connect = (int) $cfg->get('gateway.connect_timeout', 15);
+        $timeout = $singleAttempt ? max(15, $timeout) : (self::STAGE_TIMEOUTS[$stage ?? ''] ?? $timeout);
         $started = hrtime(true);
-        $httpStatus = null;
-        $requestId = null;
+        $response = null;
         $failure = null;
+        $cooldown = 0;
 
         try {
-            $response = $this->request($instructions, $input, $maxTokens, $resolvedModel, $stage, $timeout);
-            $httpStatus = $response->status();
-            $rawReqId = $response->header('x-request-id');
-            $requestId = $rawReqId !== '' ? preg_replace('/[^A-Za-z0-9._:-]/', '', substr($rawReqId, 0, 80)) : null;
-
-            $format = $this->apiFormat();
-            $payload = $response->json();
-            if (is_array($payload)) {
-                $this->lastUsage = $this->normalizeUsage($payload['usage'] ?? null, $format);
-                $this->assertNotStructuredRefusal($payload);
-                $text = $this->outputText($payload, $format);
-            } else {
-                $this->lastUsage = null;
-                $text = $this->parseSseText($response->body(), $format);
+            if ($singleAttempt && $this->coolingDown()) {
+                $failure = 'cooldown';
+                throw new RuntimeException('AI 网关冷却中，请稍后重试');
             }
-            $this->assertNotRefusal($text);
+            $sampling = $this->samplingFor($stage);
+            if ($singleAttempt) {
+                $sampling['temperature'] ??= 0.3;
+                $request = $gateway->http($timeout, max(5, $connect))->truncateExceptionsAt(0);
+            } else {
+                $request = $gateway->http($timeout, $connect)->retry(
+                    (int) $cfg->get('gateway.retry_times', 1),
+                    (int) $cfg->get('gateway.retry_sleep_ms', 5000),
+                    fn ($e) => $e instanceof ConnectionException
+                        || ($e instanceof RequestException && ($e->response->serverError() || $e->response->status() === 429)),
+                    throw: true
+                );
+            }
+            $response = $gateway->send($request, $instructions, GatewayRequest::encode($input), $sampling, $maxTokens)->throw();
+            $payload = $response->json();
+            if ($singleAttempt && ! is_array($payload)) {
+                $failure = 'invalid_json';
+                throw new RuntimeException('AI 返回的不是 JSON');
+            }
 
-            return self::decodeJsonObject($text);
+            $text = $this->read($response, $gateway->format);
+            try {
+                $this->assertNotStructuredRefusal(is_array($payload) ? $payload : []);
+                $this->assertNotRefusal($text);
+            } catch (RuntimeException $e) {
+                $failure = 'refusal';
+                throw $singleAttempt ? new RuntimeException('AI 拒绝了生成请求') : $e;
+            }
+            try {
+                return self::decodeJsonObject($text);
+            } catch (RuntimeException $e) {
+                $failure = 'invalid_json';
+                throw $singleAttempt ? new RuntimeException('AI 返回的不是 JSON') : $e;
+            }
         } catch (RequestException $e) {
-            $httpStatus = $e->response->status();
-            $failure = 'http_'.$httpStatus;
-            if ($httpStatus === 429) {
-                Cache::put(self::COOLDOWN_KEY, true, now()->addMinutes($cooldownMinutes));
-            } elseif ($httpStatus >= 500) {
-                Cache::add(self::TRANSPORT_COOLDOWN_KEY, true, now()->addSeconds(120));
+            $response = $e->response;
+            $status = $response->status();
+            $failure = match (true) {
+                $status === 429 => 'rate_limit',
+                in_array($status, [401, 403], true) => 'authentication',
+                $status >= 500 => 'upstream',
+                default => 'http_client',
+            };
+            if ($status === 429) {
+                $cooldown = max(1, (int) $cfg->get('gateway.cooldown_minutes', 15)) * 60;
+                Cache::put(self::COOLDOWN_KEY, true, now()->addSeconds($cooldown));
+            } elseif ($status >= 500) {
+                $cooldown = 120;
+                Cache::add(self::TRANSPORT_COOLDOWN_KEY, true, now()->addSeconds($cooldown));
             }
             throw $e;
         } catch (ConnectionException $e) {
-            $failure = 'connection';
-            Cache::add(self::TRANSPORT_COOLDOWN_KEY, true, now()->addSeconds(120));
-            throw $e;
-        } catch (RuntimeException $e) {
-            $failure = 'invalid_output';
+            $failure = match (true) {
+                str_contains($e->getMessage(), 'SSL connection timeout') => 'tls_timeout',
+                str_contains($e->getMessage(), 'cURL error 28') => 'timeout',
+                default => 'connection',
+            };
+            $cooldown = 120;
+            Cache::add(self::TRANSPORT_COOLDOWN_KEY, true, now()->addSeconds($cooldown));
             throw $e;
         } finally {
-            $elapsedMs = (int) round((hrtime(true) - $started) / 1_000_000);
-            Log::info('nova_rewrite.ai_call', [
+            $requestId = $response?->header('x-request-id') ?: $response?->header('request-id') ?: $response?->json('request_id');
+            $inputTokens = $this->lastUsage['input_tokens'] ?? null;
+            $cached = $this->lastUsage['cached_tokens'] ?? null;
+            $output = $this->lastUsage['output_tokens'] ?? null;
+            $context = [
                 'stage' => $stage,
                 'model' => $resolvedModel,
-                'elapsed_ms' => $elapsedMs,
+                'elapsed_ms' => (int) round((hrtime(true) - $started) / 1_000_000),
                 'timeout_seconds' => $timeout,
-                'http_status' => $httpStatus,
-                'request_id' => $requestId,
-                'prompt_tokens' => $this->lastUsage['input_tokens'] ?? $this->lastUsage['prompt_tokens'] ?? null,
-                'cached_tokens' => $this->lastUsage['cached_tokens'] ?? $this->lastUsage['prompt_tokens_details']['cached_tokens'] ?? null,
-                'completion_tokens' => $this->lastUsage['output_tokens'] ?? $this->lastUsage['completion_tokens'] ?? null,
+                'http_status' => $response?->status(),
+                'request_id' => is_string($requestId) && preg_match('/^[a-zA-Z0-9._:-]{1,200}$/D', $requestId) ? $requestId : null,
+                'prompt_tokens' => $inputTokens,
+                'cached_tokens' => $cached,
+                'completion_tokens' => $output,
                 'failure' => $failure,
-            ]);
+                'cooldown_seconds' => $cooldown,
+            ] + GatewayRequest::metrics($instructions, $stage, $inputTokens, $cached, (array) ($input['issues'] ?? []));
+            if ($singleAttempt) {
+                $context += ['input' => $inputTokens ?? 0, 'cached' => $cached ?? 0, 'output' => $output ?? 0];
+            }
+            Log::log($failure === null ? 'info' : 'warning', 'nova_rewrite.ai_call', $context);
         }
     }
 
@@ -231,9 +282,9 @@ class AiClient
         $cfg = $this->config();
 
         return match ($stage) {
-            'extraction', 'planning', 'verification' => ['temperature' => (float) $cfg->get('gateway.sampling.extraction.temperature', 0.2)],
-            'revision', 'metadata' => ['temperature' => (float) $cfg->get('gateway.sampling.revision.temperature', 0.35)],
-            'generation' => array_filter([
+            'extraction', 'planning', 'verification', 'competition' => ['temperature' => (float) $cfg->get('gateway.sampling.extraction.temperature', 0.2)],
+            'revision', 'revision_patch', 'revise', 'metadata' => ['temperature' => (float) $cfg->get('gateway.sampling.revision.temperature', 0.35)],
+            'generation', 'rewrite_all' => array_filter([
                 'temperature' => (float) $cfg->get('gateway.sampling.generation.temperature', 0.55),
                 'frequency_penalty' => (float) $cfg->get('gateway.sampling.generation.frequency_penalty', 0.15),
             ], fn (float $v, string $k) => $k !== 'frequency_penalty' || $v > 0.0, ARRAY_FILTER_USE_BOTH),
@@ -266,70 +317,15 @@ class AiClient
         }
     }
 
-    private function request(string $instructions, array $input, int $maxTokens, string $model, ?string $stage, int $timeout): Response
+    /** 读取非流式 JSON 或 SSE，输出用量统一为输入、缓存输入和输出。 */
+    public function read(Response $response, string $format): string
     {
-        $cfg = $this->config();
-        $url = (string) $cfg->get('gateway.url');
-        $format = $this->apiFormat();
-        $encodedInput = (string) json_encode($input, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE);
-        $encodedInput = mb_convert_encoding($encodedInput, 'UTF-8', 'UTF-8');
-        $sampling = $this->samplingFor($stage);
+        $payload = $response->json();
+        $this->lastUsage = $this->normalizeUsage($payload['usage'] ?? null, $format);
 
-        if ($format === 'anthropic') {
-            $body = array_merge([
-                'model' => $model,
-                'max_tokens' => $maxTokens,
-                'system' => [['type' => 'text', 'text' => $instructions, 'cache_control' => ['type' => 'ephemeral']]],
-                'messages' => [['role' => 'user', 'content' => $encodedInput]],
-            ], isset($sampling['temperature']) ? ['temperature' => $sampling['temperature']] : []);
-        } elseif ($format === 'openai-responses') {
-            $body = array_merge([
-                'model' => $model,
-                'max_output_tokens' => $maxTokens,
-                'text' => ['format' => ['type' => 'json_object']],
-                'input' => [
-                    ['role' => 'system', 'content' => $instructions],
-                    ['role' => 'user', 'content' => $encodedInput],
-                ],
-            ], isset($sampling['temperature']) ? ['temperature' => $sampling['temperature']] : []);
-        } else {
-            $body = array_merge([
-                'model' => $model,
-                'response_format' => ['type' => 'json_object'],
-                'max_tokens' => $maxTokens,
-                'messages' => [
-                    ['role' => 'system', 'content' => $instructions],
-                    ['role' => 'user', 'content' => $encodedInput],
-                ],
-            ], $sampling);
-        }
-
-        return Http::withToken((string) $cfg->get('gateway.api_key'))
-            ->acceptJson()
-            ->connectTimeout((int) $cfg->get('gateway.connect_timeout', 15))
-            ->timeout($timeout)
-            ->retry(
-                (int) $cfg->get('gateway.retry_times', 1),
-                (int) $cfg->get('gateway.retry_sleep_ms', 5000),
-                fn ($e) => $e instanceof ConnectionException
-                    || ($e instanceof RequestException && ($e->response->serverError() || $e->response->status() === 429)),
-                throw: true
-            )
-            ->post($url, $body)
-            ->throw();
-    }
-
-    private function apiFormat(): string
-    {
-        $url = (string) $this->config()->get('gateway.url');
-        if (str_contains($url, '/v1/messages')) {
-            return 'anthropic';
-        }
-        if (str_contains($url, '/responses')) {
-            return 'openai-responses';
-        }
-
-        return 'openai-chat';
+        return is_array($payload)
+            ? $this->outputText($payload, $format)
+            : $this->parseSseText($response->body(), $format);
     }
 
     /** @return array<string, mixed>|null */
@@ -337,6 +333,10 @@ class AiClient
     {
         if (! is_array($usage)) {
             return null;
+        }
+
+        if ($format === 'openai-chat' && ! isset($usage['prompt_tokens']) && isset($usage['input_tokens'])) {
+            $format = 'openai-responses';
         }
 
         return match ($format) {
@@ -381,20 +381,22 @@ class AiClient
             return $response['output_text'];
         }
 
+        $text = '';
         foreach ($response['output'] ?? [] as $item) {
             foreach ($item['content'] ?? [] as $content) {
-                if (($content['type'] ?? null) === 'output_text') {
-                    return (string) ($content['text'] ?? '');
+                if (($content['type'] ?? 'output_text') === 'output_text' && is_string($content['text'] ?? null)) {
+                    $text .= $content['text'];
                 }
             }
         }
 
-        return '';
+        return $text;
     }
 
     private function parseSseText(string $body, string $format): string
     {
         $content = '';
+        $usage = [];
         foreach (preg_split('/\R/', $body) ?: [] as $line) {
             if (! str_starts_with($line, 'data: ')) {
                 continue;
@@ -406,6 +408,14 @@ class AiClient
             $decoded = json_decode($data, true);
             if (! is_array($decoded)) {
                 continue;
+            }
+            if ($format === 'anthropic') {
+                $usage = array_replace($usage, (array) ($decoded['message']['usage'] ?? []), (array) ($decoded['usage'] ?? []));
+            } else {
+                $usage = $decoded['usage'] ?? $decoded['response']['usage'] ?? null;
+            }
+            if (is_array($usage) && $usage !== []) {
+                $this->lastUsage = $this->normalizeUsage($usage, $format);
             }
             $content .= match ($format) {
                 'anthropic' => ($decoded['type'] ?? '') === 'content_block_delta' ? (string) ($decoded['delta']['text'] ?? '') : '',
