@@ -15,7 +15,7 @@ use RuntimeException;
 
 /**
  * 统一 AI 网关客户端（OpenAI chat/completions 协议，json_object 输出）。
- * 默认接入 Magpie 网关；所有参数经 ContentConfig 3 层读取（后台 DB -> .env -> 包默认）。
+ * 默认接入 Magpie 网关；所有参数经 ContentConfig 读取（后台 DB -> config/nova-rewrite.php）。
  */
 class AiClient
 {

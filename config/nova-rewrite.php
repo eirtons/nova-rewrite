@@ -3,13 +3,15 @@
 return [
     /*
     |--------------------------------------------------------------------------
-    | AI 网关默认值（普通运行态参数：后台 DB 设置 -> .env 兜底 -> 此处默认值）
+    | AI 网关默认值（普通运行态参数：后台 DB 设置 -> 此处配置（已绑定 .env 与默认值））
     | 敏感密钥禁止写入数据库或提交进仓库：REWRITE_API_URL / REWRITE_API_KEY /
     | REWRITE_MODEL / IMAGE_API_URL / IMAGE_API_KEY 统一由 webdeploy 通过 .env 下发与轮换。
     |--------------------------------------------------------------------------
     */
     'gateway' => [
-        'enabled' => filter_var(env('REWRITE_API_ENABLED', env('AI_GATEWAY_ENABLED', true)), FILTER_VALIDATE_BOOLEAN),
+        'enabled' => env('REWRITE_API_ENABLED') !== null && env('REWRITE_API_ENABLED') !== ''
+            ? filter_var(env('REWRITE_API_ENABLED'), FILTER_VALIDATE_BOOLEAN)
+            : true,
         'url' => env('REWRITE_API_URL') ?: 'https://magpie.h5devops.top/v1/chat/completions',
         'api_key' => env('REWRITE_API_KEY') ?: null,
         'model' => env('REWRITE_MODEL') ?: 'rewrite-default',

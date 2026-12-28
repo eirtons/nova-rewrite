@@ -2,14 +2,12 @@
 
 namespace Inova\NovaRewrite\Support;
 
-use Illuminate\Contracts\Encryption\DecryptException;
-use Illuminate\Support\Facades\Crypt;
 use Inova\NovaAdmin\Services\SiteConfigService;
 
 /**
  * 统一配置读取：
- * - 普通参数：后台数据库设置（SiteConfigService） -> .env 兜底 -> 包内默认值。
- * - 敏感密钥（API Key / 图库 Key）：仅走 .env 统一下发（webdeploy 唯一真相源），避免后台旧值覆盖轮换后的新 Key。
+ * - 普通参数：后台数据库设置（SiteConfigService） -> config('nova-rewrite.*')（已统一绑定 .env 与包/宿主默认值）。
+ * - 敏感密钥（API Key / 图库 Key）：禁止写库，仅经 config/nova-rewrite.php 绑定 .env 统一下发（webdeploy 唯一真相源）。
  */
 class ContentConfig
 {
@@ -17,28 +15,26 @@ class ContentConfig
 
     public const GROUP = 'nova_rewrite';
 
-    /** @var array<string, array{env: list<string>, secret?: bool, type?: string}> */
-    private const ENV_MAP = [
-        'gateway.enabled' => ['env' => ['REWRITE_API_ENABLED', 'AI_GATEWAY_ENABLED'], 'type' => 'boolean'],
-        'gateway.url' => ['env' => ['REWRITE_API_URL']],
-        'gateway.api_key' => ['env' => ['REWRITE_API_KEY'], 'secret' => true],
-        'gateway.model' => ['env' => ['REWRITE_MODEL']],
-        'gateway.extract_model' => ['env' => ['REWRITE_EXTRACT_MODEL']],
-        'gateway.timeout' => ['env' => ['REWRITE_API_TIMEOUT'], 'type' => 'integer'],
-        'gateway.cooldown_minutes' => ['env' => ['REWRITE_COOLDOWN_MINUTES'], 'type' => 'integer'],
-        'gateway.sampling.generation.temperature' => ['env' => ['REWRITE_GEN_TEMPERATURE'], 'type' => 'float'],
-        'gateway.sampling.generation.frequency_penalty' => ['env' => ['REWRITE_GEN_FREQUENCY_PENALTY'], 'type' => 'float'],
-        'stock_images.driver' => ['env' => ['IMAGE_API_DRIVER']],
-        'stock_images.url' => ['env' => ['IMAGE_API_URL']],
-        'stock_images.api_key' => ['env' => ['IMAGE_API_KEY', 'PIXABAY_API_KEY'], 'secret' => true],
-        'gate_mode' => ['env' => ['CONTENT_GATE_MODE']],
-        'paused' => ['env' => ['CONTENT_PAUSED'], 'type' => 'boolean'],
-        'fast_fill' => ['env' => ['CONTENT_FAST_FILL'], 'type' => 'boolean'],
-        'pace.section_daily_cap' => ['env' => ['CONTENT_SECTION_DAILY_CAP'], 'type' => 'integer'],
-        'pace.window_start' => ['env' => ['CONTENT_WINDOW_START'], 'type' => 'integer'],
-        'pace.window_end' => ['env' => ['CONTENT_WINDOW_END'], 'type' => 'integer'],
-        'pace.fast_extract_limit' => ['env' => ['CONTENT_FAST_EXTRACT_LIMIT'], 'type' => 'integer'],
-        'pace.fast_write_limit' => ['env' => ['CONTENT_FAST_WRITE_LIMIT'], 'type' => 'integer'],
+    /** @var array<string, list<string>> 敏感密钥及其诊断用 .env 键名（禁止写入数据库） */
+    private const SECRET_ENVS = [
+        'gateway.api_key' => ['REWRITE_API_KEY'],
+        'stock_images.api_key' => ['IMAGE_API_KEY', 'PIXABAY_API_KEY'],
+    ];
+
+    /** @var array<string, 'boolean'|'integer'|'float'> 配置值类型强转表（DB 与 config 读取通用） */
+    private const TYPES = [
+        'gateway.enabled' => 'boolean',
+        'gateway.timeout' => 'integer',
+        'gateway.cooldown_minutes' => 'integer',
+        'gateway.sampling.generation.temperature' => 'float',
+        'gateway.sampling.generation.frequency_penalty' => 'float',
+        'paused' => 'boolean',
+        'fast_fill' => 'boolean',
+        'pace.section_daily_cap' => 'integer',
+        'pace.window_start' => 'integer',
+        'pace.window_end' => 'integer',
+        'pace.fast_extract_limit' => 'integer',
+        'pace.fast_write_limit' => 'integer',
     ];
 
     public function __construct(
@@ -47,35 +43,25 @@ class ContentConfig
 
     public function get(string $key, mixed $default = null): mixed
     {
-        $meta = self::ENV_MAP[$key] ?? [];
-        $isSecret = (bool) ($meta['secret'] ?? false);
+        $type = self::TYPES[$key] ?? null;
 
-        // 1. 普通参数优先读后台数据库设置；敏感密钥仅走 .env / config 统一轮换下发
-        if (! $isSecret) {
-            $dbValue = $this->readDb($key, false);
+        // 1. 普通参数优先读后台数据库设置；敏感密钥仅走 config/nova-rewrite.php（绑定 .env）统一轮换下发
+        if (! isset(self::SECRET_ENVS[$key])) {
+            $dbValue = $this->readDb($key);
             if ($dbValue !== null && $dbValue !== '') {
-                return $this->castValue($dbValue, $meta['type'] ?? null);
+                return $this->castValue($dbValue, $type);
             }
         }
 
-        // 2. .env 兜底（兼容新旧变量名）
-        foreach ($meta['env'] ?? [] as $envKey) {
-            $envValue = env($envKey);
-            if ($envValue !== null && $envValue !== '') {
-                return $this->castValue($envValue, $meta['type'] ?? null);
-            }
-        }
+        // 2. 包内/宿主 config/nova-rewrite.php（已绑定 .env 与默认值，确保 config:cache 下行为一致）
+        $value = config('nova-rewrite.'.$key, $default);
 
-        // 3. 包内/宿主 config/nova-rewrite.php 默认值
-        return config('nova-rewrite.'.$key, $default);
+        return $value !== null && $value !== '' ? $this->castValue($value, $type) : $value;
     }
 
     public function set(string $key, mixed $value, ?string $type = null): void
     {
-        $meta = self::ENV_MAP[$key] ?? [];
-        $isSecret = (bool) ($meta['secret'] ?? false);
-
-        if ($isSecret) {
+        if (isset(self::SECRET_ENVS[$key])) {
             throw new \InvalidArgumentException("密钥 {$key} 仅通过 .env 统一下发与轮换，不支持写入数据库。");
         }
 
@@ -101,13 +87,20 @@ class ContentConfig
 
     public function secretSource(string $key): string
     {
-        foreach (self::ENV_MAP[$key]['env'] ?? [] as $envKey) {
-            if (filled(env($envKey))) {
+        $effective = config('nova-rewrite.'.$key);
+        if (! filled($effective)) {
+            return 'missing';
+        }
+
+        $effective = (string) $effective;
+        foreach (self::SECRET_ENVS[$key] ?? [] as $envKey) {
+            $envValue = env($envKey);
+            if (filled($envValue) && hash_equals((string) $envValue, $effective)) {
                 return 'env:'.$envKey;
             }
         }
 
-        return filled(config('nova-rewrite.'.$key)) ? 'config' : 'missing';
+        return 'config';
     }
 
     public function paused(): bool
@@ -136,27 +129,14 @@ class ContentConfig
     public function gates(): array
     {
         $base = (array) config('nova-rewrite.gates', []);
-        $db = $this->readDb('gates', false);
+        $db = $this->readDb('gates');
 
         return is_array($db) ? array_merge($base, $db) : $base;
     }
 
-    private function readDb(string $key, bool $isSecret): mixed
+    private function readDb(string $key): mixed
     {
-        $value = $this->store()->get(self::DB_PREFIX.$key);
-        if ($value === null) {
-            return null;
-        }
-
-        if (! $isSecret) {
-            return $value;
-        }
-
-        try {
-            return Crypt::decryptString((string) $value);
-        } catch (DecryptException) {
-            return null;
-        }
+        return $this->store()->get(self::DB_PREFIX.$key);
     }
 
     private function castValue(mixed $value, ?string $type): mixed
