@@ -304,4 +304,116 @@ class PublishGateTest extends TestCase
             ['rule' => 'formulaic_closer', 'severity' => 'reject', 'message' => $closerMsg],
         ])));
     }
+
+    public function test_headline_patterns_bland_suffix_false_positives_and_candidate_ranker(): void
+    {
+        $gate = app(PublishGate::class);
+
+        // 1. 句末空洞尾缀拦截 vs 句中正常名词防误报
+        $this->assertSame('in Focus', PublishGate::blandTitleSuffix('January Work Plans Put Retention in Focus'));
+        $this->assertSame('to the Test', PublishGate::blandTitleSuffix('Winter Storm Puts Regional Grid Backup to the Test'));
+        $this->assertSame('under scrutiny', PublishGate::blandTitleSuffix('Emergency Procurement Contracts Fall under scrutiny.'));
+
+        // 防误报：句首/句中正常使用 focus / test / pressure / spotlight / center 绝不误杀
+        $this->assertNull(PublishGate::blandTitleSuffix('Focus Group Findings Reshape Municipal Transit Fares'));
+        $this->assertNull(PublishGate::blandTitleSuffix('Crash Test Ratings Rise Across Twelve Midsize Models'));
+        $this->assertNull(PublishGate::blandTitleSuffix('High Pressure Valves Cut Depot Maintenance Downtime by 30%'));
+        $this->assertNull(PublishGate::blandTitleSuffix('Center Lane Bus Corridors Shave 14 Minutes Off Commutes'));
+
+        // check() 默认拦截空洞尾缀，且属于 lightweight style，可通过 disabled_rules 关闭
+        $blandRes = $gate->check([
+            'title' => 'January Work Plans Put Boundaries and Retention in Focus',
+            'body_html' => $this->cleanBody(),
+            'min_words' => 100,
+        ]);
+        $this->assertContains('bland_title_suffix', array_column($blandRes->issues, 'rule'));
+        $this->assertTrue(PublishGate::isLightweightStyleOnly($blandRes));
+
+        config()->set('nova-rewrite.disabled_rules', ['bland_title_suffix']);
+        $disabledRes = $gate->check([
+            'title' => 'January Work Plans Put Boundaries and Retention in Focus',
+            'body_html' => $this->cleanBody(),
+            'min_words' => 100,
+        ]);
+        $this->assertTrue($disabledRes->passed(), json_encode($disabledRes->issues));
+        config()->set('nova-rewrite.disabled_rules', []);
+
+        // 2. 新增分号模具、是非问句扎堆、祈使句扎堆与扩充温吞动词检测
+        $semicolonRecent = [
+            'Model A Goes Farther; Model B Uses Less Energy',
+            'Option X Costs Less; Option Y Charges Faster',
+            'Plan One Cuts Fees; Plan Two Sets Limits',
+            'Is the North Corridor Ready for Winter Fleets?',
+            'Does the New Charger Adapter Require Registration?',
+            'Can a Standard Outlet Handle Overnight Fleet Loads?',
+            'Should a Buyer Wait for Next Quarter Hardware?',
+        ];
+        $detected = PublishGate::overusedTitlePatterns($semicolonRecent);
+        $this->assertContains('semicolon', $detected);
+        $this->assertContains('yesno_opener', $detected);
+        $this->assertSame('semicolon', PublishGate::matchesTitlePattern('Alpha Leads Range; Beta Saves Power', $detected));
+        $this->assertSame('yesno_opener', PublishGate::matchesTitlePattern('Is the West Depot Open All Night?', $detected));
+
+        $imperativeRecent = [
+            'Choose a Dining Table by Shape and Clearance',
+            'Plan a Living Room Around Traffic Walkways',
+            'Match a Wood Finish to Daily Meal Wear',
+            'Pick a Rug Size That Anchors All Front Legs',
+            'Regulation E Sets Rules for Transfer Notices',
+            'Agency Sets Thresholds for Account Disclosures',
+            'Board Sets Deadlines for Quarterly Fee Filings',
+        ];
+        $impDetected = PublishGate::overusedTitlePatterns($imperativeRecent);
+        $this->assertContains('imperative_opener', $impDetected);
+        $this->assertContains('verb:sets', $impDetected);
+
+        // 3. 多候选吸引力择优 + NumberCheck 防编造数字幻觉 + CDATA 清洗
+        $this->assertSame(
+            'Who Should Get Early Adjuvant Treatment?',
+            PublishGate::cleanHeadlineText('<![CDATA[Who Should Get Early Adjuvant Treatment?]]>')
+        );
+
+        $facts = 'Engineers built a 1,640-foot microwave drone defense prototype for $270 using spare parts.';
+        $best = $gate->pickBestHeadline(
+            'Tech Ingredients Tests a Low-Cost Microwave Drone Device',
+            [
+                'January Drone Plans Put Perimeter Defense in Focus',
+                // 含未核实数字 $99 的幻觉候选必须被 -100 淘汰
+                'Engineers Build 1,640-Foot Microwave Drone Shield for Just $99',
+                // 真实核实数字 + 具体反差的高吸引力候选应胜出
+                'A $270 DIY Microwave Shield Stops Drones at 1,640 Feet',
+            ],
+            [
+                'facts_text' => $facts,
+                'source_title' => 'Homemade 1,640ft-range microwave drone defense system costs just $270 to make',
+            ]
+        );
+        $this->assertSame('A $270 DIY Microwave Shield Stops Drones at 1,640 Feet', $best);
+
+        // 4. metadataFixer 3 选 1：在多个 0 报错候选中选吸引力最高项，而非无脑取第 1 个
+        $validExcerpt = 'Federal transfer rules require banks to send written fee notices twenty-one days before higher charges take effect for account holders.';
+        $pickedMeta = $gate->pickBestMetadataCandidate(
+            [
+                [
+                    'title' => 'Regulation E Sets Notice Rules for Electronic Transfer Fees',
+                    'excerpt' => $validExcerpt,
+                ],
+                [
+                    'title' => 'Banks Must Warn You 21 Days Before Raising Transfer Fees',
+                    'excerpt' => $validExcerpt,
+                ],
+                [
+                    'title' => 'Electronic Transfer Rules Put Bank Fee Notices in Focus',
+                    'excerpt' => $validExcerpt,
+                ],
+            ],
+            [],
+            [],
+            ['facts_text' => 'Under Regulation E, banks must notify consumers 21 days before raising electronic transfer fees.']
+        );
+
+        $this->assertNotNull($pickedMeta);
+        $this->assertSame([], $pickedMeta['issues']);
+        $this->assertSame('Banks Must Warn You 21 Days Before Raising Transfer Fees', $pickedMeta['title']);
+    }
 }

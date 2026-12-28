@@ -37,7 +37,23 @@ TEXT;
 - Banned AI clichés & hedging: Forbid "delve", "navigate the landscape", "it remains to be seen", "in conclusion", "game-changer", "groundbreaking", "a testament to", "ever-evolving", "it is worth noting", "it is important to note", "seamlessly", "buckle up", "stay tuned", "only time will tell", "needless to say", "without a doubt", "at the end of the day", "in today's world", "in the realm of", "That distinction matters", "do(es) not, by itself/themselves", "say(s) nothing, by itself/themselves", "there is no basis", "should not be treated as", "is only one part of", "is not a promise that", "The practical question is", and stock comparison clichés ("answer/serve/measure different [...] questions/purposes/things").
 - Banned anonymous attribution & template H2s: Forbid vague attribution ("experts say", "analysts believe", "industry insiders say", "observers note"). Never use generic H2 labels ("The short answer:", "Quick overview:", "What it is:", "Key takeaways:") or stack negative-disclaimer H2s ("X, not Y", "...without confirmation").
 - No prompt leaks or first-person fabrication: Never mention "fact sheet", "data block", "supplied data", "provided data", "supplied here", "provided here", "the input", or "as an AI"; never invent first-person reporting ("we tested", "our reporters", "our team", "I interviewed"). {$linkRule}
+- Headline craft & anti-formula: Write compelling, concrete 38–78 character headlines that foreground verified figures, reader stakes, or sharp contrasts without clickbait; never pad endings with "in focus", "to the test", "in the spotlight", or "under scrutiny", and never recycle semicolon "A Does X; B Does Y" formulas.
 - Follow user JSON constraints on "target_words", "min_words", "max_sections", "recent_titles", "recent_h2_samples", and "avoid_title_patterns" strictly; never echo headings verbatim from "structure" or "recent_h2_samples".
+TEXT;
+    }
+
+    public static function headlineCraftBlock(): string
+    {
+        return <<<'TEXT'
+## Compelling Headline Craft (Zero Clickbait, High Reader Pull)
+- Separate cheap clickbait from sharp journalism: NEVER use fake curiosity ("You Won't Believe", "One Weird Trick", unverified superlatives, or exaggerated approval status), and NEVER retreat into dull bureaucratic announcements ("Agency Sets Rules for...", "Plan Puts Topic in Focus", "Group Tests Low-Cost Device").
+- Natural 38–78 character breathing room: Let crisp breaking stories land cleanly in 38–55 characters and detailed comparisons use 56–78 characters. NEVER pad a tight headline with hollow tail filler ("in focus", "to the test", "under scrutiny", "under pressure", "in the spotlight", "at the center"), and NEVER drop a high-impact verified number (such as "$270", "18%", or "3 days") into vague words like "low-cost" or "significant" just to shave characters.
+- Match headline archetype to reader intent (vary naturally across articles; strictly obey "avoid_title_patterns" and "recent_titles"):
+  1. Hard-Number & Contrast Hook: When verified figures expose a striking price, gap, threshold, or change, put the concrete number and contrast up front.
+  2. Reader-Stakes & Consequence Lead: Lead with what changes for the affected person's wallet, rights, risk, or daily workflow before naming a regulation code or committee.
+  3. Genuine Decision Question or Myth-Buster (15%–25% of guides/comparisons when not blocked by "avoid_title_patterns"): Frame the exact real-world dilemma or counter-intuitive takeaway instead of textbook imperatives like "Choose a X by A, B, and C".
+  4. Decisive-Edge Comparison: Name the specific metric or condition that separates two options; avoid mechanical semicolon templates ("A Goes Farther; B Uses Less Energy").
+  5. Crisp Action & Outcome Lead: Use vivid, accurate verbs ("cuts", "halves", "blocks", "beats", "exposes", "outlasts", "drops") rather than weak bureaucratic verbs ("puts", "sets out", "outlines", "highlights", "addresses", "examines").
 TEXT;
     }
 
@@ -52,7 +68,7 @@ TEXT;
 - Never use generic H2 labels ("The short answer:", "Quick overview:", "Key takeaways:", "In conclusion") and avoid copying outline headings verbatim.
 - Avoid stacking negative-disclaimer H2 headings ("X, not Y", "...without test results").
 - Vary paragraph lengths naturally (1–5 sentences) and follow the length and structure guidance passed in the user JSON payload.
-- Prefer direct declarative headlines; follow avoid_title_patterns supplied in user JSON.
+- Write sharp, specific 38–78 character headlines leading with verified numbers, reader stakes, or concrete contrasts; follow avoid_title_patterns supplied in user JSON and never pad endings with "in focus" or "to the test".
 TEXT;
     }
 

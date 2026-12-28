@@ -8,7 +8,7 @@ namespace Inova\NovaRewrite\Rules;
  */
 final class Wordlists
 {
-    public const RULES_VERSION = '1.1.0';
+    public const RULES_VERSION = '1.2.0';
 
     public const REFUSAL_MARKERS = [
         "i can't help",
@@ -156,5 +156,20 @@ final class Wordlists
         'adds', 'targets', 'reports', 'offers', 'plans', 'seeks', 'eyes',
         'faces', 'signs', 'backs', 'weighs', 'signals', 'marks',
         'launches', 'unveils', 'reveals', 'expands', 'brings', 'updates',
+        'puts', 'sets', 'tests', 'rules', 'costs', 'leads', 'shows',
+        'gives', 'turns', 'changes', 'limits', 'finds', 'keeps',
+        'outlines', 'highlights',
     ];
+
+    /** 标题句末凑字数公文空洞尾缀（限定标题尾部防正文误报） */
+    public const TITLE_BLAND_SUFFIXES = '/\b(in\s+focus|in\s+the\s+spotlight|under\s+scrutiny|under\s+pressure|to\s+the\s+test|at\s+the\s+center)\s*[.!?]?$/i';
+
+    /** 标题温吞公文表达（供多候选吸引力评分器降权） */
+    public const TITLE_WEAK_PHRASES = '/\b(?:puts?\b.{1,45}\bin\s+focus|puts?\b.{1,45}\bat\s+the\s+center|sets?\s+out\b|sets?\s+(?:rules|steps|notice\s+rules|a\s+plan|guidelines|standards)\b|outlines?\b|highlights?\b|addresses?\b|examines?\b|explores?\b|tracks?\s+different\b)\b/i';
+
+    /** 指南类祈使动词模具开头（防全站 Choose a / Plan a 刷屏） */
+    public const TITLE_IMPERATIVE_OPENER = '/^(?:choose|plan|pick|select|match|build|arrange|style|treat)\s+(?:a|an|the|your)\b/i';
+
+    /** 机械是非问句开头（允许适度比例，超阈值动态规避） */
+    public const TITLE_YESNO_OPENER = '/^(?:is|are|does|do|can|should)\s+(?:the|a|an|your|this)\b/i';
 }

@@ -176,6 +176,7 @@ class RuleSet
             ['number_check', '未核实数字核对', 'revise'],
             ['repeat_8gram', '单篇 8-gram 自重复', 'revise'],
             ['title_similarity', '站内标题查重', 'revise'],
+            ['bland_title_suffix', '标题空洞公文尾缀', 'revise'],
         ];
 
         return array_map(fn (array $row) => [

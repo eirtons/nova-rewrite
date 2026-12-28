@@ -130,9 +130,9 @@ class NewsflowAbsorptionsTest extends TestCase
 
     public function test_publish_gate_catches_new_rules_and_skips_quoted_first_person(): void
     {
-        $this->assertSame('1.1.0', Wordlists::RULES_VERSION);
+        $this->assertSame('1.2.0', Wordlists::RULES_VERSION);
         $catalogIds = array_column(app(RuleSet::class)->catalog(), 'id');
-        foreach (['foreign_script', 'placeholder', 'first_person', 'heading_hierarchy', 'unverified_100_percent'] as $id) {
+        foreach (['foreign_script', 'placeholder', 'first_person', 'heading_hierarchy', 'unverified_100_percent', 'bland_title_suffix'] as $id) {
             $this->assertContains($id, $catalogIds);
         }
 

@@ -232,12 +232,18 @@ class PublishGate
             }
         }
 
-        // 站内标题查重
+        // 站内标题查重与标题空洞尾缀/套路校验
         if (! empty($draft['recent_titles']) && $rules->isEnabled('title_similarity')) {
             $threshold = (float) ($cfg['site_title_similarity'] ?? 72.0);
             if ($closest = TitleSimilarity::closest($title, (array) $draft['recent_titles'], $threshold)) {
-                $issues[] = $this->issue('title_similarity', "Headline is too close to existing article \"{$closest}\". Write a distinct declarative headline.");
+                $issues[] = $this->issue('title_similarity', "Headline is too close to existing article \"{$closest}\". Write a distinct, specific headline.");
             }
+        }
+        if ($rules->isEnabled('bland_title_suffix') && ($blandSuffix = self::blandTitleSuffix($title)) !== null) {
+            $issues[] = $this->issue('bland_title_suffix', "Remove hollow headline filler ending (\"{$blandSuffix}\"); end on a concrete verified figure, stake, or outcome.");
+        }
+        if (! empty($draft['avoid_title_patterns']) && ($matchedPattern = self::matchesTitlePattern($title, (array) $draft['avoid_title_patterns'])) !== null) {
+            $issues[] = $this->issue('title_pattern', "Headline uses overused site pattern \"{$matchedPattern}\"; switch to a fresh angle or structure.");
         }
 
         // 观察模式下不拦截，仅返回 issues 供记录
@@ -314,13 +320,19 @@ class PublishGate
         $verbs = $trackedVerbs ?? Wordlists::TRACKED_TITLE_VERBS;
         $verbPattern = $verbs !== [] ? '/\b('.implode('|', array_map(fn ($v) => preg_quote($v, '/'), $verbs)).')\b/i' : null;
         $colon = 0;
+        $semicolon = 0;
         $how = 0;
         $why = 0;
+        $yesno = 0;
+        $imperative = 0;
         $verbCounts = [];
 
         foreach ($titles as $t) {
             if (str_contains($t, ':')) {
                 $colon++;
+            }
+            if (str_contains($t, ';')) {
+                $semicolon++;
             }
             if (preg_match('/^how\b/i', $t)) {
                 $how++;
@@ -328,9 +340,16 @@ class PublishGate
             if (preg_match('/^why\b/i', $t)) {
                 $why++;
             }
-            if ($verbPattern !== null && preg_match($verbPattern, $t, $m)) {
-                $v = strtolower($m[1]);
-                $verbCounts[$v] = ($verbCounts[$v] ?? 0) + 1;
+            if (preg_match(Wordlists::TITLE_YESNO_OPENER, $t)) {
+                $yesno++;
+            }
+            if (preg_match(Wordlists::TITLE_IMPERATIVE_OPENER, $t)) {
+                $imperative++;
+            }
+            if ($verbPattern !== null && preg_match_all($verbPattern, $t, $m)) {
+                foreach (array_unique(array_map('strtolower', $m[1])) as $v) {
+                    $verbCounts[$v] = ($verbCounts[$v] ?? 0) + 1;
+                }
             }
         }
 
@@ -338,14 +357,23 @@ class PublishGate
         if ($colon >= 4 && ($colon / $total) > 0.25) {
             $patterns[] = 'colon';
         }
+        if ($semicolon >= 3 && ($semicolon / $total) > 0.15) {
+            $patterns[] = 'semicolon';
+        }
         if ($how >= 3 && ($how / $total) > 0.20) {
             $patterns[] = 'how_opener';
         }
         if ($why >= 3 && ($why / $total) > 0.20) {
             $patterns[] = 'why_opener';
         }
+        if ($yesno >= 4 && ($yesno / $total) > 0.22) {
+            $patterns[] = 'yesno_opener';
+        }
+        if ($imperative >= 3 && ($imperative / $total) > 0.18) {
+            $patterns[] = 'imperative_opener';
+        }
         foreach ($verbCounts as $verb => $count) {
-            if ($count >= 3 && ($count / $total) >= 0.25) {
+            if ($count >= 3 && ($count / $total) >= 0.16) {
                 $patterns[] = 'verb:'.$verb;
             }
         }
@@ -361,11 +389,20 @@ class PublishGate
             if ($pattern === 'colon' && str_contains($t, ':')) {
                 return 'colon';
             }
+            if ($pattern === 'semicolon' && str_contains($t, ';')) {
+                return 'semicolon';
+            }
             if ($pattern === 'how_opener' && preg_match('/^how\b/i', $t)) {
                 return 'how_opener';
             }
             if ($pattern === 'why_opener' && preg_match('/^why\b/i', $t)) {
                 return 'why_opener';
+            }
+            if ($pattern === 'yesno_opener' && preg_match(Wordlists::TITLE_YESNO_OPENER, $t)) {
+                return 'yesno_opener';
+            }
+            if ($pattern === 'imperative_opener' && preg_match(Wordlists::TITLE_IMPERATIVE_OPENER, $t)) {
+                return 'imperative_opener';
             }
             if (str_starts_with($pattern, 'verb:')) {
                 $verb = substr($pattern, 5);
@@ -373,6 +410,17 @@ class PublishGate
                     return $pattern;
                 }
             }
+        }
+
+        return null;
+    }
+
+    /** 检测标题是否以空洞公文凑字数套话收尾 */
+    public static function blandTitleSuffix(string $title): ?string
+    {
+        $t = trim($title);
+        if ($t !== '' && preg_match(Wordlists::TITLE_BLAND_SUFFIXES, $t, $m) === 1) {
+            return trim($m[1]);
         }
 
         return null;
@@ -404,14 +452,17 @@ class PublishGate
     {
         $issues = [];
         $tLen = mb_strlen(trim($title));
-        if ($tLen < 35 || $tLen > 85) {
-            $issues[] = "Headline length {$tLen} is outside 35–85 characters; target 50–70 characters.";
+        if ($tLen < 32 || $tLen > 88) {
+            $issues[] = "Headline length {$tLen} is outside 32–88 characters; aim for a natural 38–78 character headline.";
         }
         if (self::incompleteTitle($title)) {
-            $issues[] = 'Headline appears incomplete or truncated; write a full declarative headline.';
+            $issues[] = 'Headline appears incomplete or truncated; write a complete, specific headline.';
+        }
+        if ($blandSuffix = self::blandTitleSuffix($title)) {
+            $issues[] = "Headline ends with hollow filler (\"{$blandSuffix}\"); end on a concrete figure, stake, or outcome.";
         }
         if ($matched = self::matchesTitlePattern($title, $avoidPatterns)) {
-            $issues[] = "Headline uses overused pattern \"{$matched}\"; choose a distinct declarative structure.";
+            $issues[] = "Headline uses overused pattern \"{$matched}\"; choose a distinct angle and sentence structure.";
         }
         $threshold = (float) (($this->config ?? new ContentConfig)->gates()['site_title_similarity'] ?? 72.0);
         if ($closest = TitleSimilarity::closest($title, $recentTitles, $threshold)) {
@@ -428,6 +479,261 @@ class PublishGate
         return $issues;
     }
 
+    /**
+     * 清理源标题中偶发残留的 CDATA 包裹、HTML 标签与多余空白。
+     */
+    public static function cleanHeadlineText(string $title): string
+    {
+        $clean = preg_replace('/^\s*<!\[CDATA\[(.*?)\]\]>\s*$/su', '$1', $title) ?? $title;
+        $clean = str_replace(['<![CDATA[', ']]>'], '', $clean);
+        $clean = html_entity_decode(strip_tags($clean), ENT_QUOTES | ENT_HTML5, 'UTF-8');
+
+        return trim((string) preg_replace('/\s+/u', ' ', $clean));
+    }
+
+    /**
+     * 对候选标题做确定性新闻吸引力与合规评分（零外部请求，毫秒级择优）。
+     *
+     * @param  array{
+     *   recent_titles?: iterable<string>,
+     *   avoid_patterns?: list<string>,
+     *   facts_text?: string,
+     *   source_title?: string,
+     *   search_intent?: string,
+     *   min_len?: int,
+     *   max_len?: int,
+     * }  $context
+     */
+    public function scoreHeadline(string $title, array $context = []): float
+    {
+        $t = self::cleanHeadlineText($title);
+        if ($t === '' || self::incompleteTitle($t)) {
+            return -100.0;
+        }
+
+        $rules = $this->rules ?? new RuleSet;
+        $cfg = ($this->config ?? new ContentConfig)->gates();
+        $minLen = (int) ($context['min_len'] ?? 32);
+        $maxLen = (int) ($context['max_len'] ?? 88);
+        $len = mb_strlen($t);
+
+        if ($this->promptLeakIssue($t) !== null
+            || preg_match(Wordlists::FOREIGN_SCRIPT, $t) === 1
+            || preg_match($rules->placeholderPattern(), $t) === 1) {
+            return -100.0;
+        }
+
+        foreach ($rules->avoidTerms() as $term) {
+            if ($term !== '' && preg_match('/\b'.preg_quote($term, '/').'\b/i', $t) === 1) {
+                return -100.0;
+            }
+        }
+
+        $factsText = trim((string) ($context['facts_text'] ?? ''));
+        if ($factsText !== '' && $rules->isEnabled('number_check')) {
+            if (($this->numberCheck ?? new NumberCheck)->issues($t, $factsText) !== []) {
+                return -100.0;
+            }
+            if ($rules->isEnabled('unverified_100_percent')
+                && preg_match('/\b100\s*%/u', $t) === 1
+                && preg_match('/\b100\s*(?:%|percent\b)/iu', TextTools::blockPlainText($factsText)) !== 1) {
+                return -100.0;
+            }
+        }
+
+        $score = 0.0;
+
+        if ($len < $minLen || $len > $maxLen) {
+            $score -= 60.0;
+        } elseif ($len >= 38 && $len <= 78) {
+            $score += 25.0;
+        } else {
+            $score += 12.0;
+        }
+
+        $recentTitles = $context['recent_titles'] ?? [];
+        $siteThreshold = (float) ($cfg['site_title_similarity'] ?? 72.0);
+        if (TitleSimilarity::closest($t, $recentTitles, $siteThreshold) !== null) {
+            $score -= 80.0;
+        }
+
+        $sourceTitle = self::cleanHeadlineText((string) ($context['source_title'] ?? ''));
+        if ($sourceTitle !== '') {
+            $sourceThreshold = (float) ($cfg['source_title_similarity'] ?? 70.0);
+            if (TitleSimilarity::closest($t, [$sourceTitle], $sourceThreshold) !== null) {
+                $score -= 80.0;
+            }
+        }
+
+        $avoidPatterns = array_values(array_filter(array_map('strval', (array) ($context['avoid_patterns'] ?? []))));
+        if (self::matchesTitlePattern($t, $avoidPatterns) !== null) {
+            $score -= 45.0;
+        }
+        if (self::blandTitleSuffix($t) !== null) {
+            $score -= 35.0;
+        }
+        if (preg_match($rules->aiClichePattern(), $t) === 1) {
+            $score -= 40.0;
+        }
+
+        // 1. 具体已核实数字与硬核单位加分；把具体数字洗成模糊形容词扣分
+        $hasDigit = preg_match('/\d/', $t) === 1;
+        if ($hasDigit) {
+            $score += 14.0;
+            if (preg_match('/(?:[$£€]\s?\d|\d\s?%|\b\d+(?:\.\d+)?\s*(?:million|billion|trillion|miles?|km|kWh|kW|mph|days?|hours?|months?|years?|ft|inches|in|lbs|bp|points?)\b)/i', $t) === 1) {
+                $score += 5.0;
+            }
+            if ($sourceTitle !== '' && preg_match('/\d/', $sourceTitle) === 1) {
+                $score += 5.0;
+            }
+        } elseif (preg_match('/\b(?:low-cost|affordable|budget-friendly|major|significant|substantial|various|multiple|several)\b/i', $t) === 1) {
+            $score -= 6.0;
+        }
+
+        // 2. 反差连接词与强动作动词加分，温吞公文腔与法规代号起手降权
+        if (preg_match('/\b(?:vs\.?|versus|but|yet|despite|without|amid|after|before|over|under|against|instead)\b/i', $t) === 1) {
+            $score += 8.0;
+        }
+        if (preg_match('/\b(?:cuts?|slashes|drops?|falls?|jumps?|surges?|beats?|misses|blocks?|bans?|halts?|delays?|recalls?|doubles?|halves|saves?|outlasts?|outranges?|exposes?|breaks?|seals?|warns?|fines?|sues?)\b/i', $t) === 1) {
+            $score += 7.0;
+        }
+        if (preg_match(Wordlists::TITLE_WEAK_PHRASES, $t) === 1) {
+            $score -= 14.0;
+        }
+        if (preg_match('/^(?:Regulation\s+[A-Z]|Section\s+\d+|Rule\s+\d+|Article\s+\d+)\s+(?:sets?|outlines?|establishes?|provides?|addresses?)\b/i', $t) === 1) {
+            $score -= 12.0;
+        }
+
+        // 3. 读者切身利害视角与意图契合的精准设问/破误区加分
+        if (preg_match('/\b(?:you|your|buyers?|owners?|drivers?|shoppers?|borrowers?|depositors?|cardholders?|homeowners?|renters?|households?|investors?|retirees?|patients?|fleets?|workers?|fans?|fees?|refunds?|warranty|penalt(?:y|ies)|deadlines?|bills?|tax(?:es)?)\b/i', $t) === 1) {
+            $score += 6.0;
+        }
+
+        $intent = strtolower(trim((string) ($context['search_intent'] ?? '')));
+        $isQuestion = str_ends_with($t, '?');
+        if ($isQuestion && in_array($intent, ['how_to', 'explainer', 'comparison', 'impact', ''], true)) {
+            $score += 5.0;
+        }
+        if (preg_match('/^(?:Why\b|What\s+Happens\s+When\b|Before\s+You\b|When\s+a\b|Who\s+Pays\b)/i', $t) === 1) {
+            $score += 4.0;
+        }
+
+        return $score;
+    }
+
+    /**
+     * 从主标题与同次生成的 title_candidates 中选出合规且最具吸引力的标题（零额外 API 调用）。
+     *
+     * @param  iterable<mixed>  $candidates
+     * @param  array<string, mixed>  $context
+     */
+    public function pickBestHeadline(string $primaryTitle, iterable $candidates = [], array $context = []): string
+    {
+        $pool = [];
+        $primaryClean = self::cleanHeadlineText($primaryTitle);
+        if ($primaryClean !== '') {
+            $pool[] = $primaryClean;
+        }
+
+        foreach ($candidates as $cand) {
+            if (! is_string($cand) && ! is_numeric($cand)) {
+                continue;
+            }
+            $c = self::cleanHeadlineText((string) $cand);
+            if ($c !== '' && ! in_array($c, $pool, true)) {
+                $pool[] = $c;
+            }
+        }
+
+        if ($pool === []) {
+            return trim($primaryTitle);
+        }
+
+        $bestTitle = $pool[0];
+        $bestScore = $this->scoreHeadline($bestTitle, $context);
+
+        foreach (array_slice($pool, 1) as $option) {
+            $optionScore = $this->scoreHeadline($option, $context);
+            if ($optionScore > $bestScore) {
+                $bestScore = $optionScore;
+                $bestTitle = $option;
+            }
+        }
+
+        return $bestTitle;
+    }
+
+    /**
+     * 从 metadataFixer 的 3 选 1 候选中按「零违规优先 + 新闻吸引力最高分」择优（替代无脑取第 1 个）。
+     *
+     * @param  iterable<array<string, mixed>>  $candidates
+     * @param  iterable<string>  $recentTitles
+     * @param  list<string>  $avoidPatterns
+     * @param  array{
+     *   excerpt_key?: string,
+     *   baseline_issue_count?: int,
+     *   facts_text?: string,
+     *   source_title?: string,
+     *   search_intent?: string,
+     * }  $context
+     * @return array{title: string, excerpt: string, issues: list<string>, score: float}|null
+     */
+    public function pickBestMetadataCandidate(
+        iterable $candidates,
+        iterable $recentTitles = [],
+        array $avoidPatterns = [],
+        array $context = []
+    ): ?array {
+        $excerptKey = (string) ($context['excerpt_key'] ?? 'excerpt');
+        $maxAllowedIssues = isset($context['baseline_issue_count'])
+            ? max(0, (int) $context['baseline_issue_count'] - 1)
+            : PHP_INT_MAX;
+        $factsText = trim((string) ($context['facts_text'] ?? ''));
+        $rules = $this->rules ?? new RuleSet;
+
+        $best = null;
+        foreach ($candidates as $item) {
+            if (! is_array($item)) {
+                continue;
+            }
+            $title = self::cleanHeadlineText((string) ($item['title'] ?? ''));
+            $excerpt = trim((string) ($item[$excerptKey] ?? ($item['excerpt'] ?? ($item['dek'] ?? ''))));
+            if ($title === '' || $excerpt === '') {
+                continue;
+            }
+
+            $issues = $this->metadataIssues($title, $excerpt, $recentTitles, $avoidPatterns);
+            if ($factsText !== '' && $rules->isEnabled('number_check')) {
+                foreach (($this->numberCheck ?? new NumberCheck)->issues($title."\n".$excerpt, $factsText) as $numIssue) {
+                    $issues[] = $numIssue;
+                }
+            }
+
+            $issueCount = count($issues);
+            if ($issueCount > $maxAllowedIssues) {
+                continue;
+            }
+
+            $score = $this->scoreHeadline($title, array_merge($context, [
+                'recent_titles' => $recentTitles,
+                'avoid_patterns' => $avoidPatterns,
+            ]));
+
+            if ($best === null
+                || $issueCount < count($best['issues'])
+                || ($issueCount === count($best['issues']) && $score > $best['score'])) {
+                $best = [
+                    'title' => $title,
+                    'excerpt' => $excerpt,
+                    'issues' => $issues,
+                    'score' => $score,
+                ];
+            }
+        }
+
+        return $best;
+    }
+
     /** 判断是否仅剩轻量文风/措辞问题（支撑双档修订配额） */
     public static function isLightweightStyleOnly(GateResult $result): bool
     {
@@ -439,6 +745,7 @@ class PublishGate
             'ai_cliche', 'missing_info_meta', 'meta_outlet', 'vague_attribution',
             'opening_preamble', 'opening_contrast', 'template_h2', 'stock_h2_prefix',
             'negative_h2', 'attribution_density', 'prompt_leak', 'formulaic_closer',
+            'bland_title_suffix', 'title_pattern',
         ];
 
         foreach ($result->issues as $issue) {

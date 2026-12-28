@@ -16,9 +16,10 @@ class PromptTemplatesTest extends TestCase
             'reviser' => PromptTemplates::reviser(),
             'metadataFixer' => PromptTemplates::metadataFixer(),
             'verifier' => PromptTemplates::verifier(),
+            'headlineCraftBlock' => \Inova\NovaRewrite\Rules\PromptBlocks::headlineCraftBlock(),
         ];
 
-        $forbidden = '/\b(?:football|soccer|transfer_status|match_report|club-news|pundits?|goalscorers?|shootouts?)\b/i';
+        $forbidden = '/\b(?:football|soccer|transfer_status|match_report|club-news|pundits?|goalscorers?|shootouts?|fred|sec|epa|wltp|cltc|nhtsa|401k|janka)\b/i';
 
         foreach ($templates as $name => $text) {
             $this->assertNotEmpty(trim($text), "{$name} should not be empty");
@@ -27,6 +28,8 @@ class PromptTemplatesTest extends TestCase
 
         // 逐字节静态性检查（Prompt Cache 前提）
         $this->assertSame(PromptTemplates::writer(), PromptTemplates::writer());
+        $this->assertSame(\Inova\NovaRewrite\Rules\PromptBlocks::headlineCraftBlock(), \Inova\NovaRewrite\Rules\PromptBlocks::headlineCraftBlock());
+        $this->assertStringContainsString('"title_candidates"', PromptTemplates::writer());
     }
 
     public function test_anti_homogenization_block_supports_internal_links_option(): void
