@@ -75,22 +75,23 @@ class NumberCheck
         }
 
         // 优先匹配完整日期、赛季、货币/单位区间与 +/-plus 表达，避免裸数字跨量纲误放行。
-        $month = '(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*';
+        $month = '\b(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\.?';
+        $day = '(?:0?[1-9]|[12]\d|3[01])(?:st|nd|rd|th)?\b';
         $pattern = <<<'REGEX'
 ~ \b\d{4}-\d{2}-\d{2}\b
  | \b(?:19|20)\d{2}[-/](?:(?:19|20)?\d{2})\b
- | MONTH \s+ \d{1,2}(?:-\d{1,2})?(?:\s+\d{4})?
- | \d{1,2}(?:-\d{1,2})? \s+ MONTH (?:\s+\d{4})?
+ | MONTH \s+ DAY(?:-DAY)?(?:\s+(?:19|20)\d{2}\b)?
+ | \bDAY(?:-DAY)? \s+ MONTH(?:\s+(?:19|20)\d{2}\b)?
  | \b\d+[- ]years?[- ]old\b | \baged?\s+\d+\b
  | (?:[€£$]\s*|(?:eur|gbp|usd)\s+)\d+(?:\.\d+)?\s*(?:-|to)\s*(?:(?:more\s+than|over|up\s+to|under|about|nearly|around)\s+)?(?:[€£$]\s*|(?:eur|gbp|usd)\s+)?\d+(?:\.\d+)?(?:\+|-plus|\s+plus(?=\s+(?!a\b)))?(?:\s*(?:million|billion|thousand|m\b))?
- | \b\d+(?:\.\d+)?\s*(?:-|to)\s*(?:(?:more\s+than|over|up\s+to|under|about|nearly|around)\s+)?\d+(?:\.\d+)?(?:\+|-plus|\s+plus(?=\s+(?!a\b)))?\s*(?:weeks?|months?|days?|hours?|minutes?|miles?|kwh|kw|percent|%)
+ | \b\d+(?:\.\d+)?\s*(?:-|to)\s*(?:(?:more\s+than|over|up\s+to|under|about|nearly|around)\s+)?\d+(?:\.\d+)?(?:\+|-plus|\s+plus(?=\s+(?!a\b)))?(?:\s*|-)(?:weeks?|months?|days?|hours?|minutes?|miles?|kwh|kw|percent|%)
  | \d+\s*[-:]\s*\d+
  | (?:(?:more\s+than|over)\s+)?(?:[€£$]\s*|(?:eur|gbp|usd)\s+)\d+(?:\.\d+)?(?:\+|-plus|\s+plus(?=\s+(?!a\b)))?(?:\s*(?:million|billion|thousand|m\b))?
  | (?:(?:more\s+than|over)\s+)?\d+(?:\.\d+)?(?:\+|-plus|\s+plus(?=\s+(?!a\b)))?
-   (?:\s*(?:million|billion|thousand|m\b|weeks?|months?|days?|hours?|minutes?|miles?|kwh|kw|percent|%))?
+   (?:(?:\s*|-)(?:weeks?|months?|days?|hours?|minutes?|miles?|kwh|kw)|\s*(?:million|billion|thousand|m\b|percent|%))?
 ~ux
 REGEX;
-        preg_match_all(str_replace('MONTH', $month, $pattern), $s, $matches);
+        preg_match_all(str_replace(['MONTH', 'DAY'], [$month, $day], $pattern), $s, $matches);
 
         $out = [];
         foreach ($matches[0] as $raw) {
@@ -100,9 +101,15 @@ REGEX;
         }
 
         if ($expandDates) {
-            if (preg_match_all('/\b('.implode('|', array_keys(self::NUMBER_WORDS)).')\b/', $s, $wm)) {
+            $wordAlternation = implode('|', array_keys(self::NUMBER_WORDS));
+            if (preg_match_all('/\b('.$wordAlternation.')\b/', $s, $wm)) {
                 foreach ($wm[1] as $word) {
                     $out[] = self::NUMBER_WORDS[$word];
+                }
+            }
+            if (preg_match_all('/\b('.$wordAlternation.')(?:\s+|-)(weeks?|months?|days?|hours?|minutes?|miles?|percent)\b/', $s, $wum, PREG_SET_ORDER)) {
+                foreach ($wum as $match) {
+                    $out[] = self::NUMBER_WORDS[$match[1]].$this->normalizeUnit($match[2]);
                 }
             }
         }
@@ -113,7 +120,8 @@ REGEX;
     /** @return list<string> */
     private function normalize(string $raw, bool $expandDates): array
     {
-        $m = '(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*';
+        $m = '(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\.?';
+        $d = '((?:0?[1-9]|[12]\d|3[01]))(?:st|nd|rd|th)?';
         if (preg_match('/^(\d{4})-(\d{2})-(\d{2})$/', $raw, $g)) {
             $base = "date:{$g[1]}-{$g[2]}-{$g[3]}";
 
@@ -124,10 +132,10 @@ REGEX;
 
             return $expandDates ? [$season, $g[1], substr($g[1], 0, 2).$g[3]] : [$season];
         }
-        if (preg_match('/^('.$m.')\s+(\d{1,2})(?:-(\d{1,2}))?(?:\s+(\d{4}))?$/', $raw, $g)) {
+        if (preg_match('/^('.$m.')\s+'.$d.'(?:-'.$d.')?(?:\s+((?:19|20)\d{2}))?$/', $raw, $g)) {
             return $this->expandMonthDate($g[1], $g[2], $g[3] ?? null, $g[4] ?? null, $expandDates);
         }
-        if (preg_match('/^(\d{1,2})(?:-(\d{1,2}))?\s+('.$m.')(?:\s+(\d{4}))?$/', $raw, $g)) {
+        if (preg_match('/^'.$d.'(?:-'.$d.')?\s+('.$m.')(?:\s+((?:19|20)\d{2}))?$/', $raw, $g)) {
             return $this->expandMonthDate($g[3], $g[1], $g[2] ?? null, $g[4] ?? null, $expandDates);
         }
         if (preg_match('/^(\d+)[- ]years?[- ]old$/', $raw, $g) || preg_match('/^aged?\s+(\d+)$/', $raw, $g)) {
@@ -151,8 +159,11 @@ REGEX;
             return array_values(array_unique($tokens));
         }
 
-        // 时长/里程/能量/百分比区间
-        if (preg_match('/^(\d+(?:\.\d+)?)\s*(?:-|to)\s*(?:(more\s+than|over)|(?:up\s+to|under|about|nearly|around))?\s*(\d+(?:\.\d+)?)(\+|-plus|\s+plus)?\s*(weeks?|months?|days?|hours?|minutes?|miles?|kwh|kw|percent|%)$/u', $raw, $g)) {
+        // 时长/里程/能量/百分比区间（排除 3-0 week 这类降序/含零战绩误贴单位）
+        if (preg_match('/^(\d+(?:\.\d+)?)\s*(?:-|to)\s*(?:(more\s+than|over)|(?:up\s+to|under|about|nearly|around))?\s*(\d+(?:\.\d+)?)(\+|-plus|\s+plus)?(?:\s*|-)(weeks?|months?|days?|hours?|minutes?|miles?|kwh|kw|percent|%)$/u', $raw, $g)) {
+            if ((float) $g[1] > (float) $g[3] || ((float) $g[3] == 0.0 && (float) $g[1] > 0.0)) {
+                return [$g[1].'-'.$g[3]];
+            }
             $hasOver = $g[2] !== '';
             $unit = $this->normalizeUnit($g[5]);
             $hasPlus = ! empty($g[4]);
@@ -170,13 +181,14 @@ REGEX;
             return array_values(array_unique($tokens));
         }
 
-        // 单值含 "more than / over" 前缀或 +/-plus 后缀
-        if (preg_match('/^(?:(more\s+than|over)\s+)?([€£$]|eur|gbp|usd)?\s*(\d+(?:\.\d+)?)(\+|-plus|\s+plus)?(?:\s*(million|billion|thousand|m|weeks?|months?|days?|hours?|minutes?|miles?|kwh|kw|percent|%))?$/u', $raw, $g)) {
+        // 单值含 "more than / over" 前缀或 +/-plus 后缀（支持 3-week 连字符修饰形式）
+        if (preg_match('/^(?:(more\s+than|over)\s+)?([€£$]|eur|gbp|usd)?\s*(\d+(?:\.\d+)?)(\+|-plus|\s+plus)?(?:(?:\s*|-)(weeks?|months?|days?|hours?|minutes?|miles?|kwh|kw)|\s*(million|billion|thousand|m|percent|%))?$/u', $raw, $g)) {
             $hasOver = ! empty($g[1]);
             $cur = $g[2] ?? '';
             $num = $g[3];
             $hasPlus = ! empty($g[4]);
-            $unit = isset($g[5]) && $g[5] !== '' ? $this->normalizeUnit($g[5]) : '';
+            $rawUnit = ($g[5] ?? '') !== '' ? $g[5] : ($g[6] ?? '');
+            $unit = $rawUnit !== '' ? $this->normalizeUnit($rawUnit) : '';
 
             $base = $cur.$num.$unit;
             $plusToken = $cur.$num.'+'.$unit;

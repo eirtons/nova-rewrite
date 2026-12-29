@@ -27,4 +27,32 @@ class NumberCheckTest extends TestCase
         $this->assertCount(1, $issues);
         $this->assertStringContainsString('28%', $issues[0]);
     }
+
+    public function test_accepts_ap_style_dates_ordinals_hyphenated_units_and_word_units(): void
+    {
+        $checker = new NumberCheck;
+        $facts = 'The player returned on Dec. 27, 2026 after a three-week absence and posted a 3-0 week by Feb. 11th.';
+        $body = '<p>He returned on December 27, 2026 after missing 3 weeks and finished a 3-0 week ahead of February 11.</p>';
+
+        $this->assertSame([], $checker->issues($body, $facts));
+    }
+
+    public function test_does_not_fabricate_zero_day_dates_from_month_words(): void
+    {
+        $checker = new NumberCheck;
+        $facts = 'Updated in December 2026 with a 0-0 score.';
+        $body = '<p>In December 2026, the game stayed at 0-0.</p>';
+
+        $this->assertSame([], $checker->issues($body, $facts));
+    }
+
+    public function test_still_flags_fabricated_hyphenated_or_date_values(): void
+    {
+        $checker = new NumberCheck;
+        $facts = 'The update occurred on Dec. 27, 2026 with a 3-week timeline.';
+        $body = '<p>The update occurred on December 29, 2026 with a 5-week timeline.</p>';
+
+        $issues = $checker->issues($body, $facts);
+        $this->assertCount(2, $issues);
+    }
 }
