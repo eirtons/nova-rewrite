@@ -3,21 +3,30 @@
 namespace Inova\NovaRewrite\Console\Commands;
 
 use Illuminate\Console\Command;
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
+use Inova\NovaRewrite\Concerns\HasArticleStatus;
+use Inova\NovaRewrite\Enums\ArticleStatus;
 use Inova\NovaRewrite\Pipeline\AiClient;
 use Inova\NovaRewrite\Rules\RuleSet;
 use Inova\NovaRewrite\Support\ContentConfig;
 
 class ContentDoctorCommand extends Command
 {
-    protected $signature = 'content:doctor';
+    protected $signature = 'content:doctor
+        {--model= : 指定文章模型类（默认自动探测 App\\Models\\Article 或 config nova-rewrite.article_model）}
+        {--check-db : 额外扫描文章表数据库中的 status 分布，拦截标准 3 态之外的脏值}
+        {--strict : 严格模式：检测到文章状态契约未对齐时返回非零退出码}';
 
-    protected $description = '检查内容引擎规则版本、站点覆盖项、AI 网关默认参数与密钥来源（不输出密钥明文）。';
+    protected $description = '检查内容引擎规则版本、文章状态契约、AI 网关默认参数与密钥来源（不输出密钥明文）。';
 
     public function handle(ContentConfig $config, RuleSet $rules, AiClient $client): int
     {
         $summary = $rules->summary();
+        $articleCheck = $this->inspectArticleStatusContract();
 
-        $this->table(['项目', '当前值'], [
+        $rows = [
             ['规则版本', $summary['rules_version']],
             ['门禁模式', $config->gateMode()],
             ['自动写稿暂停', $config->paused() ? '是' : '否'],
@@ -33,12 +42,145 @@ class ContentDoctorCommand extends Command
             ['专名豁免词数', (string) $summary['exempt_phrases']],
             ['站点违禁词数', (string) $summary['avoid_terms']],
             ['已禁用规则', $summary['disabled_rules'] !== [] ? implode(', ', $summary['disabled_rules']) : '无'],
-        ]);
+            ['文章状态契约', $articleCheck['label']],
+        ];
+
+        $hasFailure = false;
+
+        if ($this->option('check-db')) {
+            $dbCheck = $this->inspectArticleStatusInDatabase($articleCheck['model']);
+            $rows[] = ['文章库状态巡检', $dbCheck['label']];
+            if (! $dbCheck['ok']) {
+                $hasFailure = true;
+            }
+        }
+
+        $this->table(['项目', '当前值'], $rows);
 
         if (! $config->hasSecret('gateway.api_key')) {
             $this->warn('未检测到 AI API Key：请在 .env 中配置 REWRITE_API_KEY（或由 webdeploy 统一下发）。');
         }
 
-        return self::SUCCESS;
+        if ($articleCheck['warning'] !== null) {
+            $this->warn($articleCheck['warning']);
+            if ($this->option('strict')) {
+                $hasFailure = true;
+            }
+        }
+
+        if (isset($dbCheck) && $dbCheck['error'] !== null) {
+            $this->error($dbCheck['error']);
+        }
+
+        return $hasFailure ? self::FAILURE : self::SUCCESS;
+    }
+
+    /**
+     * 零 DB 静态检查宿主文章模型是否已对齐 ArticleStatus 契约。
+     *
+     * @return array{ok: bool, label: string, warning: ?string, model: ?Model}
+     */
+    protected function inspectArticleStatusContract(): array
+    {
+        $configured = $this->option('model') ?: config('nova-rewrite.article_model');
+        $explicit = is_string($configured) && trim($configured) !== '';
+        $modelClass = $explicit ? trim($configured) : 'App\\Models\\Article';
+
+        if (! class_exists($modelClass) || ! is_subclass_of($modelClass, Model::class)) {
+            if ($explicit) {
+                return [
+                    'ok' => false,
+                    'label' => "模型无效（{$modelClass}）",
+                    'warning' => "指定的文章模型 {$modelClass} 不存在或不是 Eloquent Model。",
+                    'model' => null,
+                ];
+            }
+
+            return [
+                'ok' => true,
+                'label' => '跳过（未检测到 App\\Models\\Article）',
+                'warning' => null,
+                'model' => null,
+            ];
+        }
+
+        /** @var Model $model */
+        $model = new $modelClass;
+        $statusColumn = method_exists($model, 'articleStatusColumn') ? (string) $model->articleStatusColumn() : 'status';
+        $casts = $model->getCasts();
+        $usesTrait = in_array(HasArticleStatus::class, class_uses_recursive($modelClass), true);
+        $hasEnumCast = ($casts[$statusColumn] ?? null) === ArticleStatus::class;
+
+        if ($hasEnumCast) {
+            return [
+                'ok' => true,
+                'label' => $usesTrait
+                    ? "已合规（{$modelClass}：HasArticleStatus + ArticleStatus）"
+                    : "已合规（{$modelClass}：ArticleStatus cast）",
+                'warning' => null,
+                'model' => $model,
+            ];
+        }
+
+        return [
+            'ok' => false,
+            'label' => "未对齐（{$modelClass}::{$statusColumn} 未使用 ArticleStatus）",
+            'warning' => "{$modelClass} 的 {$statusColumn} 尚未 cast 为 ".ArticleStatus::class.'；建议引入 HasArticleStatus Trait 统一 3 态契约。',
+            'model' => $model,
+        ];
+    }
+
+    /**
+     * 可选库检（仅 --check-db 触发）：扫描文章表 DISTINCT status 是否全落标准 3 态内。
+     *
+     * @return array{ok: bool, label: string, error: ?string}
+     */
+    protected function inspectArticleStatusInDatabase(?Model $model): array
+    {
+        if ($model === null) {
+            return [
+                'ok' => true,
+                'label' => '跳过（无文章模型）',
+                'error' => null,
+            ];
+        }
+
+        $table = $model->getTable();
+        $statusColumn = method_exists($model, 'articleStatusColumn') ? (string) $model->articleStatusColumn() : 'status';
+
+        if (! Schema::hasTable($table) || ! Schema::hasColumn($table, $statusColumn)) {
+            return [
+                'ok' => true,
+                'label' => "跳过（未找到表 {$table}.{$statusColumn}）",
+                'error' => null,
+            ];
+        }
+
+        $allowed = ArticleStatus::values();
+        $distinct = DB::table($table)->select($statusColumn)->distinct()->pluck($statusColumn)->all();
+        $invalid = [];
+
+        foreach ($distinct as $value) {
+            if (! is_string($value) || ! in_array($value, $allowed, true)) {
+                $invalid[] = $value === null ? 'NULL' : (string) $value;
+            }
+        }
+
+        if ($invalid === []) {
+            return [
+                'ok' => true,
+                'label' => "正常（{$table}.{$statusColumn} 仅含标准 3 态）",
+                'error' => null,
+            ];
+        }
+
+        sort($invalid);
+        $list = implode(', ', $invalid);
+
+        return [
+            'ok' => false,
+            'label' => "存在非法状态（{$list}）",
+            'error' => "表 {$table}.{$statusColumn} 存在标准 ArticleStatus（".implode('/', $allowed)."）之外的脏值：{$list}。",
+        ];
     }
 }

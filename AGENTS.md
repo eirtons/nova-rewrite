@@ -2,7 +2,7 @@
 
 `inova/nova-rewrite` 是多站点复用的通用内容改写与采集内核 Composer 包（PHP `~8.2.0` + Laravel 12 + Filament 5 + `inova/nova-admin ^2.12` + Orchestra Testbench 10）。**只收 100% 通用能力**，不建表、不跑迁移、不注册前台路由、不内置垂类业务或真实密钥。
 
-> 凡测试已守住的契约（规则正则与防误报样本、`NumberCheck`、`OriginalityGate`、`UrlNormalizer`、`ArticleRenderer`、`HtmlAssembler`、`SourceQuota`、`StockImageClient`/`StockImageProcessor`、`Fetch`/`FeedReader`/`PageText`、5 阶段 Prompt 静态性与去垂类词防线、`content:install` 防覆盖等），直接跑 `vendor/bin/phpunit` 验证，不在此重复。
+> 凡测试已守住的契约（规则正则与防误报样本、`ArticleStatus`/`WorkStatus` 枚举、`HasArticleStatus` Trait、`content:doctor --strict/--check-db`、`NumberCheck`、`OriginalityGate`、`UrlNormalizer`、`ArticleRenderer`、`HtmlAssembler`、`SourceQuota`、`StockImageClient`/`StockImageProcessor`、`Fetch`/`FeedReader`/`PageText`、5 阶段 Prompt 静态性与去垂类词防线、`content:install` 防覆盖等），直接跑 `vendor/bin/phpunit` 验证，不在此重复。
 
 ## 仅靠自动化抓不到的核心判断
 

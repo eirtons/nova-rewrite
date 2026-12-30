@@ -154,6 +154,9 @@ return [
     // 按规则 ID 禁用个别通用规则（如 ['opening_contrast', 'attribution_density']）
     'disabled_rules' => [],
 
+    // 可选：指定宿主文章模型类（留空时 content:doctor 自动探测 App\Models\Article）
+    'article_model' => null,
+
     /*
     |--------------------------------------------------------------------------
     | HTML 清洗白名单
