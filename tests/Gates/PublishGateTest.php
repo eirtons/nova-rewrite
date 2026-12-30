@@ -460,7 +460,7 @@ class PublishGateTest extends TestCase
 
     public function test_v140_editorial_fourth_wall_regexes_with_positive_and_negative_counterexamples(): void
     {
-        $this->assertSame('1.5.0', Wordlists::RULES_VERSION);
+        $this->assertSame('1.6.0', Wordlists::RULES_VERSION);
         $gate = app(PublishGate::class);
 
         // 0. AI_CLICHES 移除裸 "but it does not" 误杀（#57 正常转折放行）
@@ -786,5 +786,61 @@ class PublishGateTest extends TestCase
         ]));
         $this->assertCount(1, $partition['blocking']);
         $this->assertSame([], $partition['warnings']);
+    }
+
+    public function test_v160_round3_fourth_wall_regexes_with_positive_and_negative_counterexamples(): void
+    {
+        $gate = app(PublishGate::class);
+
+        // 1. meta_article_verb (meta_outlet)
+        foreach ([
+            'This article also puts regional transit costs under a wider lens.',
+            'The post mentions three battery suppliers across northern plants.',
+            'This piece tracks weekly freight bottlenecks across major ports.',
+        ] as $s) {
+            $res = $gate->check(['title' => 'Regional Transit Freight Costs Shift', 'body_html' => $this->cleanBody()."<p>{$s}</p>", 'min_words' => 100]);
+            $this->assertContains('meta_outlet', array_column($res->issues, 'rule'), "meta_article_verb should hit: {$s}");
+        }
+        foreach ([
+            'The post office updated Saturday delivery windows across rural routes.',
+            'The story arc spans three decades of municipal water engineering.',
+        ] as $s) {
+            $res = $gate->check(['title' => 'Regional Delivery Windows and Water Engineering', 'body_html' => $this->cleanBody()."<p>{$s}</p>", 'min_words' => 100]);
+            $this->assertTrue($res->passed(), "meta_article_verb false positive on: {$s}");
+        }
+
+        // 2. meta_in_report_epistemic (prompt_leak)
+        foreach ([
+            'Several factory figures were mentioned in the report without plant breakdowns.',
+            'The timeline in the report is an attributed estimate from county filings.',
+            'That expansion remains an attributed expectation, not a completed milestone for the utility.',
+        ] as $s) {
+            $res = $gate->check(['title' => 'County Utility Expansion Timeline Under Review', 'body_html' => $this->cleanBody()."<p>{$s}</p>", 'min_words' => 100]);
+            $this->assertContains('prompt_leak', array_column($res->issues, 'rule'), "meta_in_report_epistemic should hit: {$s}");
+        }
+        foreach ([
+            'A quarterly report on grid reliability outlines peak winter substation loads.',
+            'County officials filed the annual water report with state regulators.',
+        ] as $s) {
+            $res = $gate->check(['title' => 'Quarterly Grid Reliability and Water Filings', 'body_html' => $this->cleanBody()."<p>{$s}</p>", 'min_words' => 100]);
+            $this->assertTrue($res->passed(), "meta_in_report_epistemic false positive on: {$s}");
+        }
+
+        // 3. meta_possessive_reviewer (prompt_leak)
+        foreach ([
+            'Its reviewer still prefers tactile switches for long coding sessions.',
+            'The author notes that winter battery efficiency drops sharply below freezing.',
+            'Our writer kept the studio monitor calibrated at sixty percent brightness.',
+        ] as $s) {
+            $res = $gate->check(['title' => 'Winter Battery Tests and Hardware Keyboards', 'body_html' => $this->cleanBody()."<p>{$s}</p>", 'min_words' => 100]);
+            $this->assertContains('prompt_leak', array_column($res->issues, 'rule'), "meta_possessive_reviewer should hit: {$s}");
+        }
+        foreach ([
+            'The writer-director filmed three coastal scenes before autumn storms arrived.',
+            'Independent safety testers inspected the brake calipers after five thousand miles.',
+        ] as $s) {
+            $res = $gate->check(['title' => 'Coastal Film Production and Brake Inspections', 'body_html' => $this->cleanBody()."<p>{$s}</p>", 'min_words' => 100]);
+            $this->assertTrue($res->passed(), "meta_possessive_reviewer false positive on: {$s}");
+        }
     }
 }

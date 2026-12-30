@@ -46,6 +46,7 @@ class StoryMatcher
         'color', 'colors', 'colour', 'colours', 'standout', 'tracking', 'watches', 'watch', 'free', 'printable', 'companies',
         'project', 'projects', 'sale', 'sales', 'forward', 'ins',
         'shape', 'shapes', 'activities', 'activity', 'building', 'buildings', 'game', 'games', 'walkthrough', 'walkthroughs',
+        'longer', 'shorter', 'faster', 'slower', 'bigger', 'smaller', 'larger', 'higher', 'lower', 'worse', 'cheaper', 'easier', 'harder', 'newer', 'older',
         '2024', '2025', '2026', '2027', '2028',
         'january', 'february', 'march', 'april', 'june', 'july', 'august', 'september', 'october', 'november', 'december',
         'jan', 'feb', 'mar', 'apr', 'jun', 'jul', 'aug', 'sep', 'sept', 'oct', 'nov', 'dec',
@@ -250,15 +251,15 @@ class StoryMatcher
         $coreB = self::filterCoreTokens($allB, $extraStop);
 
         $stats = self::pairMetrics($coreA, $coreB);
-        $numsA = array_values(array_filter($allA, static fn (string $t): bool => ctype_digit($t)));
-        $numsB = array_values(array_filter($allB, static fn (string $t): bool => ctype_digit($t)));
-        // 相近数值（如 $350M vs $345M 误差 <= 15% 的非年份金额）不触发 numConflict 豁免
+        $numsA = self::extractModelAndNumberTokens($titleA, $phrases, (array) ($opts['extra_stopwords'] ?? []));
+        $numsB = self::extractModelAndNumberTokens($titleB, $phrases, (array) ($opts['extra_stopwords'] ?? []));
+        // 相近数值（如 $350M vs $345M 误差 <= 15% 的非年份金额）不触发 numConflict 豁免；产品型号（如 11a vs 6、s25 vs s24）须精确匹配
         $numConflict = $numsA !== [] && $numsB !== [] && ! self::hasCompatibleNumbers($numsA, $numsB);
 
         $titleHit = ($stats['shared'] >= 3 && $stats['jaccard'] >= 0.27 && $stats['overlap_coeff'] >= 0.42)
             || ($stats['shared'] >= 2 && $stats['jaccard'] >= 0.40 && $stats['overlap_coeff'] >= 0.65 && ! $numConflict);
 
-        if ($numConflict && $stats['jaccard'] < 0.45) {
+        if ($numConflict && $stats['jaccard'] < 0.50) {
             $titleHit = false;
         }
 
@@ -510,6 +511,45 @@ class StoryMatcher
     }
 
     /**
+     * 提取标题中的纯数字与字母数字型号词（如 "6"、"11a"、"s25"、"m4"），忽略年份与序数词。
+     *
+     * @param  array<string, string>  $phraseReplacements
+     * @param  list<string>  $extraStopwords
+     * @return list<string>
+     */
+    private static function extractModelAndNumberTokens(string $title, array $phraseReplacements = [], array $extraStopwords = []): array
+    {
+        $ascii = Str::ascii(str_replace(["\u{2018}", "\u{2019}", "'s", "'"], ["'", "'", '', ''], $title));
+        $ascii = preg_replace('/(?<=\d),(?=\d{3}(?!\d))/', '', $ascii) ?? $ascii;
+        $split = preg_replace(['/\b([a-z]{3,})([A-Z])/', '/(\.)([A-Z])/'], '$1 $2', $ascii) ?? $ascii;
+        $lower = strtolower($split);
+        if ($phraseReplacements !== []) {
+            $lower = strtr($lower, array_change_key_case($phraseReplacements, CASE_LOWER));
+        }
+
+        $stop = array_flip(array_merge(self::GENERIC_STOPWORDS, array_map('strtolower', $extraStopwords)));
+        preg_match_all('/\b(?:\d+|[a-z]{1,3}\d+[a-z]?|\d+[a-z]{1,3})\b/', $lower, $matches);
+        $tokens = [];
+        foreach ($matches[0] as $part) {
+            if (isset($stop[$part])) {
+                continue;
+            }
+            if (preg_match('/^\d+(?:st|nd|rd|th)$/', $part) === 1) {
+                continue;
+            }
+            if (ctype_digit($part)) {
+                $val = (int) $part;
+                if ($val >= 1900 && $val <= 2099) {
+                    continue;
+                }
+            }
+            $tokens[] = $part;
+        }
+
+        return array_values(array_unique($tokens));
+    }
+
+    /**
      * @param  list<string>  $numsA
      * @param  list<string>  $numsB
      */
@@ -520,11 +560,17 @@ class StoryMatcher
         }
 
         foreach ($numsA as $a) {
+            if (! ctype_digit($a)) {
+                continue;
+            }
             $va = (int) $a;
             if ($va < 10 || ($va >= 1900 && $va <= 2099)) {
                 continue;
             }
             foreach ($numsB as $b) {
+                if (! ctype_digit($b)) {
+                    continue;
+                }
                 $vb = (int) $b;
                 if ($vb < 10 || ($vb >= 1900 && $vb <= 2099)) {
                     continue;

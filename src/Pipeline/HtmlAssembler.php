@@ -19,7 +19,7 @@ use Symfony\Component\HtmlSanitizer\HtmlSanitizerConfig;
  */
 class HtmlAssembler
 {
-    private const BLOCK_TAG = '#^\s*<(?:p|h[1-6]|ul|ol|table|blockquote|aside|figure|div|hr|img)\b#i';
+    private const BLOCK_TAG = '#^\s*<(?:p|h[1-6]|ul|ol|table|blockquote|aside|figure|div|pre|hr|img)\b#i';
 
     private const NOISE_TAGS = ['form', 'input', 'select', 'option', 'textarea', 'button', 'fieldset', 'script', 'style', 'noscript', 'iframe', 'svg', 'object', 'embed'];
 
@@ -60,6 +60,7 @@ class HtmlAssembler
 
         $config = (new HtmlSanitizerConfig)
             ->allowElement('p')->allowElement('br')->allowElement('strong')->allowElement('b')->allowElement('em')->allowElement('i')
+            ->allowElement('code')->allowElement('pre')->allowElement('kbd')->allowElement('samp')
             ->allowElement('h2', ['id'])->allowElement('h3', ['id'])
             ->allowElement('ul')->allowElement('ol')->allowElement('li')
             ->allowElement('blockquote')
@@ -182,7 +183,7 @@ class HtmlAssembler
         // 先按完整块级标签（反向引用匹配同名闭合标签）切分，保护嵌套 blockquote/aside 不被拆断
         $out = [];
         $cursor = 0;
-        preg_match_all('/<(p|h[1-6]|ul|ol|table|blockquote|aside|figure|div)\b[^>]*>[\s\S]*?<\/\1>/iu', $trimmed, $blocks, PREG_OFFSET_CAPTURE);
+        preg_match_all('/<(p|h[1-6]|ul|ol|table|blockquote|aside|figure|div|pre)\b[^>]*>[\s\S]*?<\/\1>/iu', $trimmed, $blocks, PREG_OFFSET_CAPTURE);
         $wrapGap = static function (string $gap) use (&$out): void {
             $gap = trim($gap);
             if ($gap === '') {

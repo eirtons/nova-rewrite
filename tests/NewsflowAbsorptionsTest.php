@@ -134,7 +134,7 @@ class NewsflowAbsorptionsTest extends TestCase
 
     public function test_publish_gate_catches_new_rules_and_skips_quoted_first_person(): void
     {
-        $this->assertSame('1.5.0', Wordlists::RULES_VERSION);
+        $this->assertSame('1.6.0', Wordlists::RULES_VERSION);
         $catalogIds = array_column(app(RuleSet::class)->catalog(), 'id');
         foreach (['foreign_script', 'placeholder', 'first_person', 'heading_hierarchy', 'unverified_100_percent', 'bland_title_suffix'] as $id) {
             $this->assertContains($id, $catalogIds);
@@ -323,5 +323,26 @@ XML;
 
         app(AiClient::class)->json('sys', ['a' => 1], 300, null, 'extraction');
         Http::assertSent(fn ($req) => ($req->data()['model'] ?? null) === 'fast-extract');
+    }
+
+    public function test_html_assembler_preserves_code_tags_and_strips_dangerous_attributes(): void
+    {
+        $assembler = app(\Inova\NovaRewrite\Pipeline\HtmlAssembler::class);
+        $html = '<p>Run <code class="language-php" onclick="alert(1)">artisan test</code> or press <kbd>Ctrl+C</kbd>.</p>'
+            .'<pre data-x="1"><code>APP_ENV=local</code></pre>'
+            .'<ul><li>Output: <samp>PASS</samp></li></ul>'
+            .'<script>alert(1)</script>';
+
+        $cleaned = $assembler->clean($html);
+        $decoded = html_entity_decode($cleaned, ENT_QUOTES | ENT_HTML5, 'UTF-8');
+
+        $this->assertStringContainsString('<code>artisan test</code>', $decoded);
+        $this->assertStringContainsString('<kbd>Ctrl+C</kbd>', $decoded);
+        $this->assertStringContainsString('<pre><code>APP_ENV=local</code></pre>', $decoded);
+        $this->assertStringContainsString('<samp>PASS</samp>', $decoded);
+        $this->assertStringNotContainsString('<p></p><pre>', $cleaned);
+        $this->assertStringNotContainsString('onclick', $cleaned);
+        $this->assertStringNotContainsString('language-php', $cleaned);
+        $this->assertStringNotContainsString('<script>', $cleaned);
     }
 }

@@ -303,4 +303,72 @@ final class StockImageMatcherTest extends TestCase
             'itpro'
         ));
     }
+
+    public function test_v264_people_guard_split_six_atomic_guards_and_ambiguous_words(): void
+    {
+        // 1. 人物守卫拆分：日常场景对教育/科技/财经/科学放行，但纯自拍/情侣/婴儿仍严防，家装仍拦老人照
+        $this->assertFalse(StockImageMatcher::violatesCrossDomainGuard('student, classroom, girl, reading', StockImageMatcher::guardDomainTokens('k12schools')));
+        $this->assertFalse(StockImageMatcher::violatesCrossDomainGuard('developer, man, coding, laptop', StockImageMatcher::guardDomainTokens('tech')));
+        $this->assertFalse(StockImageMatcher::violatesCrossDomainGuard('office, woman, laptop, desk', StockImageMatcher::guardDomainTokens('itpro')));
+        $this->assertFalse(StockImageMatcher::violatesCrossDomainGuard('teacher, woman, chalkboard, school', StockImageMatcher::guardDomainTokens('education')));
+        $this->assertFalse(StockImageMatcher::violatesCrossDomainGuard('woman, laptop, finance, office-worker', StockImageMatcher::guardDomainTokens('finance')));
+
+        $this->assertTrue(StockImageMatcher::violatesCrossDomainGuard('selfie, portrait, headshot', StockImageMatcher::guardDomainTokens('itpro')));
+        $this->assertTrue(StockImageMatcher::violatesCrossDomainGuard('baby, toddler, newborn', StockImageMatcher::guardDomainTokens('k12schools')));
+        $this->assertTrue(StockImageMatcher::violatesCrossDomainGuard('elderly-woman, senior, garden', StockImageMatcher::guardDomainTokens('home')));
+
+        // 2. Round 3 新增 6 组原子守卫
+        $this->assertTrue(StockImageMatcher::violatesCrossDomainGuard('cassiopeia, supernova, deep-space, nebula', StockImageMatcher::guardDomainTokens('homedecor')));
+        $this->assertFalse(StockImageMatcher::violatesCrossDomainGuard('cassiopeia, supernova, deep-space, nebula', StockImageMatcher::guardDomainTokens('science')));
+
+        $this->assertTrue(StockImageMatcher::violatesCrossDomainGuard('canape, appetizer, finger-food', StockImageMatcher::guardDomainTokens('ai')));
+        $this->assertFalse(StockImageMatcher::violatesCrossDomainGuard('canape, appetizer, finger-food', StockImageMatcher::guardDomainTokens('cooking')));
+
+        $this->assertTrue(StockImageMatcher::violatesCrossDomainGuard('pokerchip, poker, casino, gambling', StockImageMatcher::guardDomainTokens('ai')));
+        $this->assertFalse(StockImageMatcher::violatesCrossDomainGuard('pokerchip, poker, casino, gambling', StockImageMatcher::guardDomainTokens('gaming')));
+
+        $this->assertTrue(StockImageMatcher::violatesCrossDomainGuard('hammer, wrench, screwdriver', StockImageMatcher::guardDomainTokens('itpro')));
+        $this->assertFalse(StockImageMatcher::violatesCrossDomainGuard('hammer, wrench, screwdriver', StockImageMatcher::guardDomainTokens('home')));
+        $this->assertTrue(StockImageMatcher::violatesCrossDomainGuard('sewing-kit, thread, scissors', StockImageMatcher::guardDomainTokens('ai')));
+        $this->assertFalse(StockImageMatcher::violatesCrossDomainGuard('sewing-kit, thread, scissors', StockImageMatcher::guardDomainTokens('crafts')));
+
+        $this->assertTrue(StockImageMatcher::violatesCrossDomainGuard('tesla-coil, plasma, electricity', StockImageMatcher::guardDomainTokens('auto')));
+        $this->assertFalse(StockImageMatcher::violatesCrossDomainGuard('tesla-coil, plasma, electricity', StockImageMatcher::guardDomainTokens('science')));
+        $this->assertTrue(StockImageMatcher::violatesCrossDomainGuard('range-rover, suv, speed-limit', StockImageMatcher::guardDomainTokens('retirement')));
+        $this->assertFalse(StockImageMatcher::violatesCrossDomainGuard('range-rover, suv, speed-limit', StockImageMatcher::guardDomainTokens('auto')));
+
+        $this->assertTrue(StockImageMatcher::violatesCrossDomainGuard('flea-market, postcard, vintage-card', StockImageMatcher::guardDomainTokens('climate')));
+        $this->assertFalse(StockImageMatcher::violatesCrossDomainGuard('flea-market, postcard, vintage-card', StockImageMatcher::guardDomainTokens('travel')));
+
+        // 3. 美式橄榄球文章严禁配英式足球角球图
+        $this->assertFalse(StockImageMatcher::passesTopicAndDomainGate(
+            'football, soccer, corner ball, sports',
+            'https://pixabay.com/photos/corner-ball-corner-point-football-6566084/',
+            ['nfl', 'quarterback', 'football'],
+            ['sports']
+        ));
+        $this->assertTrue(StockImageMatcher::passesTopicAndDomainGate(
+            'football, soccer, corner ball, sports',
+            'https://pixabay.com/photos/corner-ball-corner-point-football-6566084/',
+            ['soccer', 'football', 'premier'],
+            ['sports']
+        ));
+
+        // 4. Round 3 单字多义防孤立误配，同时保留复合短语匹配
+        $this->assertSame([], StockImageMatcher::tokenizeRelevantWords('Server Token Hardware Framework Transfer Family Market Limit'));
+        $this->assertTrue(StockImageMatcher::matchesDomainPhrases(
+            'server rack, datacenter, cloud hardware',
+            'https://pixabay.com/photos/server-rack-123/',
+            ['server rack'],
+            [],
+            'itpro'
+        ));
+        $this->assertFalse(StockImageMatcher::matchesDomainPhrases(
+            'flea market, postcard, vintage',
+            'https://pixabay.com/photos/flea-market-123/',
+            ['market'],
+            [],
+            'climate'
+        ));
+    }
 }

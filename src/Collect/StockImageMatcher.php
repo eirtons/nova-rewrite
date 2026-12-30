@@ -35,6 +35,8 @@ final class StockImageMatcher
         // Round 2 第二批单字多义词（防 remote->电视遥控器、plant->蜂蜜植物、storage->皮箱、window->旧楼窗户等）
         'remote', 'plant', 'panel', 'core', 'model', 'score', 'target', 'control', 'leak', 'pad',
         'smoking', 'window', 'independence', 'round', 'storage',
+        // Round 3 高歧义科技/财经单字（须依赖复合短语或垂类词共同命中，严禁单字孤立配图）
+        'server', 'token', 'hardware', 'framework', 'transfer', 'family', 'market', 'limit',
     ];
 
     /**
@@ -191,15 +193,19 @@ final class StockImageMatcher
             'allow_if_domain_has' => ['travel', 'transport', 'auto', 'automotive', 'outdoors'],
         ],
         [
-            'pattern' => '/\b(portrait|headshot|selfie|full[- ]length|elderly|elderly[- ]woman|elderly[- ]man|senior|woman|man|girl|boy|child|children|couple|dancing|fashion[- ]model|photo[- ]studio|baby|babies|toddler|toddlers|infant|infants|newborn|newborns|girlfriends|friendship|hug|hugging|valentine|valentines|romance|romantic)\b/i',
+            'pattern' => '/\b(portrait|headshot|selfie|full[- ]length|fashion[- ]model|photo[- ]studio|dancing|baby|babies|toddler|toddlers|infant|infants|newborn|newborns|girlfriends|friendship|hug|hugging|valentine|valentines|romance|romantic)\b/i',
             'allow_if_domain_has' => ['parenting', 'family', 'retirement', 'health', 'fitness', 'beauty', 'fashion', 'wedding', 'sports', 'lifestyle', 'people', 'dating', 'baby', 'kids'],
+        ],
+        [
+            'pattern' => '/\b(elderly|elderly[- ]woman|elderly[- ]man|senior|woman|man|girl|boy|child|children|couple|student|students|teacher|teachers|developer|office[- ]worker)\b/i',
+            'allow_if_domain_has' => ['parenting', 'family', 'retirement', 'health', 'fitness', 'beauty', 'fashion', 'wedding', 'sports', 'lifestyle', 'people', 'dating', 'baby', 'kids', 'education', 'school', 'k12', 'k12schools', 'college', 'career', 'workplace', 'tech', 'technology', 'itpro', 'ai', 'business', 'smallbiz', 'finance', 'personalfinance', 'cybersecurity', 'science'],
         ],
         [
             'pattern' => '/\b(forest|stream|river|waterfall|mountain|canyon|desert|autumn|sunset|sunrise|cliff|boulder|wilderness|dactylifera)\b/i',
             'allow_if_domain_has' => ['outdoors', 'travel', 'nature', 'camping', 'hiking', 'weather', 'photography', 'landscape', 'adventure', 'climate', 'environment', 'ecology', 'conservation'],
         ],
         [
-            'pattern' => '/\b(spices?|seasonings?|paprika|turmeric|cinnamon|cumin|curry[- ]powder|chili[- ]powder|flour|dough|butter|bake|baking|bakery|pastry|pastries|cupcakes?|candies|candy|sweets|confections?|lollipops?|cookies?|biscuits?|glass[- ]of[- ]milk|cup[- ]of[- ]milk|milk[- ]bottle|milk[- ]pitcher|milk[- ]cookies|dairy|wine[- ]barrel|wooden[- ]barrel|oak[- ]barrel|beer[- ]barrel|whiskey[- ]barrel|barrel(?!\s+(?:chair|chairs|armchair|vault|ceiling))|breakfast|fried[- ]eggs?|sandwich|sandwiches|toast|coffee[- ]cup|coffee[- ]mug|mug|espresso|smoothie|cheese[- ]grater|liquor|alcohol|spirits|cocktail|whiskey|vodka|wine[- ]bottle)\b/i',
+            'pattern' => '/\b(spices?|seasonings?|paprika|turmeric|cinnamon|cumin|curry[- ]powder|chili[- ]powder|flour|dough|butter|bake|baking|bakery|pastry|pastries|cupcakes?|candies|candy|sweets|confections?|lollipops?|cookies?|biscuits?|glass[- ]of[- ]milk|cup[- ]of[- ]milk|milk[- ]bottle|milk[- ]pitcher|milk[- ]cookies|dairy|wine[- ]barrel|wooden[- ]barrel|oak[- ]barrel|beer[- ]barrel|whiskey[- ]barrel|barrel(?!\s+(?:chair|chairs|armchair|vault|ceiling))|breakfast|fried[- ]eggs?|sandwich|sandwiches|toast|coffee[- ]cup|coffee[- ]mug|mug|espresso|smoothie|cheese[- ]grater|liquor|alcohol|spirits|cocktail|whiskey|vodka|wine[- ]bottle|canapes?|appetizers?|finger[- ]food|hors[- ]?doeuvre|tapas|snacks?)\b/i',
             'allow_if_domain_has' => ['food', 'baking', 'grilling', 'cooking', 'recipe', 'culinary', 'agriculture', 'health', 'restaurant', 'dining', 'travel', 'wine', 'beverage'],
         ],
         [
@@ -215,8 +221,32 @@ final class StockImageMatcher
             'allow_if_domain_has' => ['fashion', 'culture', 'travel', 'dance', 'holiday', 'crafts', 'art', 'clothing'],
         ],
         [
-            'pattern' => '/\b(motorcycles?|motorbikes?|rally[- ]car|sports[- ]car|ferrari)\b/i',
+            'pattern' => '/\b(motorcycles?|motorbikes?|rally[- ]car|sports[- ]car|ferrari|suv|range[- ]rover|speed[- ]limit)\b/i',
             'allow_if_domain_has' => ['auto', 'automotive', 'motorcycle', 'racing', 'motorsports'],
+        ],
+        [
+            'pattern' => '/\b(deep[- ]space|supernova|nebula|galaxy|constellation|cassiopeia)\b/i',
+            'allow_if_domain_has' => ['space', 'astronomy', 'science', 'photography'],
+        ],
+        [
+            'pattern' => '/\b(poker|pokerchip|poker[- ]chip|casino|gambling|roulette)\b/i',
+            'allow_if_domain_has' => ['casino', 'gambling', 'poker', 'gaming'],
+        ],
+        [
+            'pattern' => '/\b(hammer|claw[- ]hammer|wrench|screwdriver)\b/i',
+            'allow_if_domain_has' => ['home', 'diy', 'tools', 'remodeling', 'construction', 'workshop'],
+        ],
+        [
+            'pattern' => '/\b(sewing[- ]kit|sewing|needle[- ]thread|thread|scissors)\b/i',
+            'allow_if_domain_has' => ['crafts', 'sewing', 'fashion', 'diy', 'tailoring', 'textile'],
+        ],
+        [
+            'pattern' => '/\b(tesla[- ]coil|plasma)\b/i',
+            'allow_if_domain_has' => ['science', 'physics', 'education'],
+        ],
+        [
+            'pattern' => '/\b(flea[- ]market|postcard|vintage[- ]card)\b/i',
+            'allow_if_domain_has' => ['collectibles', 'travel', 'crafts', 'history'],
         ],
         [
             'pattern' => '/\b(cockpit|pilot|aircraft|jet[- ]engine|turbofan|helicopter)\b/i',
@@ -723,6 +753,15 @@ final class StockImageMatcher
 
         if (! $matchedAnyTopic) {
             return false;
+        }
+
+        // 美式橄榄球主题严禁误配英式足球/角球/门将实拍图
+        $americanFootballSignals = ['nfl', 'quarterback', 'touchdown', 'gridiron', 'linebacker', 'scrimmage', 'superbowl'];
+        if (array_intersect($topicTokens, $americanFootballSignals) !== []) {
+            $normalizedMeta = str_replace(['-', '_'], ' ', $tags.' '.self::extractUrlWords($sourceUrl));
+            if (preg_match('/\b(soccer|corner\s+ball|futsal|goalkeeper|penalty\s+kick)\b/i', $normalizedMeta) === 1) {
+                return false;
+            }
         }
 
         if ($domainTokens === [] || $matchedKnownTopic) {

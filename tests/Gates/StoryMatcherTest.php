@@ -341,4 +341,51 @@ class StoryMatcherTest extends TestCase
         );
         $this->assertFalse($stemFp['same_event']);
     }
+
+    public function test_v264_cross_product_model_conflict_and_comparative_stopwords(): void
+    {
+        // 1. 跨产品型号/代际严禁因共享比较级 (faster/longer) 或品牌词误判同事件
+        $pixelR3 = StoryMatcher::isSameEvent(
+            'Pixel Watch 6 Needs Longer Battery Life and Better GPS',
+            'Pixel 11a Leak Points to Longer Battery Life and Tensor G6',
+            []
+        );
+        $this->assertFalse($pixelR3['same_event']);
+
+        $pixel = StoryMatcher::isSameEvent(
+            'Google Pixel Watch 6 Could Bring Faster Charging and Longer Battery',
+            'Pixel 11a Leaks Hint at Faster Charging and Longer Battery Life',
+            []
+        );
+        $this->assertFalse($pixel['same_event']);
+
+        $galaxy = StoryMatcher::isSameEvent(
+            'Samsung Galaxy S25 Adds Faster Chip and Brighter Screen',
+            'Samsung Galaxy S24 Gets Brighter Screen and Longer Support',
+            []
+        );
+        $this->assertFalse($galaxy['same_event']);
+
+        $macbook = StoryMatcher::isSameEvent(
+            'Apple MacBook Pro M4 Delivers Faster Export Speeds',
+            'Apple MacBook Pro M3 Offers Longer Battery Life',
+            []
+        );
+        $this->assertFalse($macbook['same_event']);
+
+        // 2. 同数值真实撞车样本不得被误杀
+        $dolphins = StoryMatcher::isSameEvent(
+            'Dolphins Convert 98% of Red-Zone Drives in December',
+            'How Dolphins Converted 98% of Red-Zone Drives',
+            []
+        );
+        $this->assertTrue($dolphins['same_event']);
+
+        $fbar = StoryMatcher::isSameEvent(
+            'Foreign Bank Account Over $10,000 Faces IRS Filing Rule',
+            'IRS Reminds Taxpayers About $10,000 Foreign Account Filing Rule',
+            []
+        );
+        $this->assertTrue($fbar['same_event']);
+    }
 }
