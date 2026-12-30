@@ -24,4 +24,25 @@ class WriteScheduleTest extends TestCase
         $this->assertSame($start + 180, WriteSchedule::batchDelay(1000));
         $this->assertLessThan(600, WriteSchedule::batchDelay(1000));
     }
+
+    public function test_staggered_window_spreads_start_hours_without_shrinking_narrow_windows(): void
+    {
+        config(['nova-rewrite.project' => 'newsflow']);
+        $offsets = [];
+        for ($i = 0; $i < 80; $i++) {
+            config(['app.url' => "https://site-{$i}.example.com"]);
+            $offset = WriteSchedule::windowHourOffset(6, 23);
+            $offsets[$offset] = true;
+            $this->assertGreaterThanOrEqual(0, $offset);
+            $this->assertLessThan(7, $offset);
+            $this->assertFalse(WriteSchedule::inStaggeredWindow(6, 23, 5));
+            $this->assertTrue(WriteSchedule::inStaggeredWindow(6, 23, 12));
+            $this->assertFalse(WriteSchedule::inStaggeredWindow(6, 23, 23));
+        }
+        $this->assertGreaterThanOrEqual(5, count($offsets));
+
+        // 窄窗口不缩水，保持原始开闸时间
+        $this->assertSame(0, WriteSchedule::windowHourOffset(8, 18));
+        $this->assertTrue(WriteSchedule::inStaggeredWindow(8, 18, 8));
+    }
 }
