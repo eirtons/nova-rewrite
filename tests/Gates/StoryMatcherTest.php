@@ -388,4 +388,18 @@ class StoryMatcherTest extends TestCase
         );
         $this->assertTrue($fbar['same_event']);
     }
+
+    public function test_v265_source_title_overlap_catches_c15_same_outlet_reshoring_duplicate(): void
+    {
+        $c15 = StoryMatcher::isSameEvent(
+            'SunWize Targets 2–4 MW of U.S. Solar Module Production',
+            'Domestic Module Assembly Could Support Remote Solar Systems',
+            [
+                'source_title_a' => 'SunWize reshores rugged small-format solar modules for off-grid industrial applications',
+                'source_title_b' => 'US solar manufacturer reshores specialty modules for off-grid use',
+            ]
+        );
+        $this->assertTrue($c15['same_event']);
+        $this->assertSame('source_title_match', $c15['reason']);
+    }
 }

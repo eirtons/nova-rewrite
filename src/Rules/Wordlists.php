@@ -8,7 +8,7 @@ namespace Inova\NovaRewrite\Rules;
  */
 final class Wordlists
 {
-    public const RULES_VERSION = '1.6.0';
+    public const RULES_VERSION = '1.7.0';
 
     public const REFUSAL_MARKERS = [
         "i can't help",
@@ -109,7 +109,7 @@ final class Wordlists
      * 元报道指代腔（阈值 = 1）：
      * "the outlet" / "the article" / "the piece" / "the guide" 必须强绑定元报道或转述建议动词，避免误杀 "wall outlet" / 法条 Article / tour guide。
      */
-    public const META_OUTLET = '/\bthe\s+outlet\s+(?:reports?|notes?|says?|said|states?|adds?|describes?|claims?|writes?|wrote|does\s+not\s+(?:specify|confirm|say|report|provide|disclose|state|identify|establish|indicate|include|mention))\b|\bthe\s+publication\s+(?:reports?|notes?|says?|said|states?|adds?|describes?|claims?|writes?|wrote|does\s+not)\b|\b(?:the|this)\s+(?:article|piece)\s+(?:also\s+)?(?:advises?|recommends?|points?\s+to|proposes?\s+(?:comparing|using|a\b|to\b)|applies\s+the\s+same)\b|\b(?:this|the)\s+(?:article|post|piece|story)\s+(?:also\s+)?(?:places|puts|frames|tracks|credits|mentions|notes|adds|cites|lists|covers|shows|explains|describes|highlights|focuses|examines|looks|takes|gives|offers|leaves|brings|keeps)\b|\b(?:the|this)\s+(?:guide|trip\s+account)\s+(?:says?|notes?|argues?|argued|includes?|omits?)\b|\b(?:the|this)\s+(?:article|trip)(?:\'|’)s\s+(?:climbers|readers|participants|users|logistics\s+guidance|author|writer)\b/i';
+    public const META_OUTLET = '/\bthe\s+outlet\s+(?:reports?|notes?|says?|said|states?|adds?|describes?|claims?|writes?|wrote|does\s+not\s+(?:specify|confirm|say|report|provide|disclose|state|identify|establish|indicate|include|mention))\b|\bthe\s+publication\s+(?:reports?|notes?|says?|said|states?|adds?|describes?|claims?|writes?|wrote|does\s+not)\b|\b(?:the|this)\s+(?:article|piece)\s+(?:also\s+)?(?:advises?|recommends?|points?\s+to|proposes?\s+(?:comparing|using|a\b|to\b)|applies\s+the\s+same)\b|\b(?:this|the)\s+(?:article|post|piece|story)\s+(?:also\s+)?(?:places|puts|frames|tracks|credits|mentions|notes|adds|cites|lists|covers|shows|explains|describes|highlights|focuses|examines|looks|takes|gives|offers|leaves|brings|keeps)\b|\b(?:the|this)\s+(?:guide|trip\s+account)\s+(?:gives?|recommends?|lists?|suggests?|covers?|explains?|outlines?|compares?|shows?|highlights?|warns?|advises?|says?|notes?|argues?|argued|includes?|omits?)\b|\b(?:the|this)\s+(?:article|trip)(?:\'|’)s\s+(?:climbers|readers|participants|users|logistics\s+guidance|author|writer)\b|\b(?:the|this)\s+(?:article|source)(?:\'|’|&#039;)s\s+(?:example|chart|table|figures?|data|comparison|breakdown|summary|scenario|distinction|argument|claim|conclusion|focus|scope)\b/i';
 
     /** 去第一人称后的拙劣替身 "the reviewer" 连用（用 (*SKIP)(*F) 豁免 peer/licensing/grant 等正常评审者，单篇 >= 2 次触发） */
     public const REPEATED_REVIEWER = '/\b(?:peer|licensing|grant|plan|external|code|security|medical)\s+reviewer(?:(?:\'|’)s)?\b(*SKIP)(*F)|\bthe\s+reviewer(?:(?:\'|’)s)?\b/i';
@@ -131,7 +131,7 @@ final class Wordlists
         '\bthe\s+summary\s+box\b',
         '\bthe\s+(?:original|source)\s+article\b',
         '\b(?:in|from|within|across)\s+the\s+source\b(?!\s+(?:code|files?|tree|repo|repository|directory|folder|control|branch|water|materials?|rock|plant|facility|region|country|signal|circuit|voltage|current))',
-        '\bthe\s+source(?:\s+of\s+the\s+(?:project|story|article|report|piece|feature|post))?\s+(?:describes?|presents?|gives?|offers?|provides?|states?|notes?|says?|said|mentions?|identifies?|lists?|shows?|explains?|recommends?|suggests?|credits?|names?|reports?|adds?|includes?|contains?|does\s+not|doesn(?:\'|’)t)\b',
+        '\bthe\s+source(?:\s+of\s+the\s+(?:project|story|article|report|piece|feature|post))?\s+(?:describes?|presents?|gives?|offers?|provides?|states?|notes?|says?|said|mentions?|identifies?|lists?|shows?|explains?|recommends?|suggests?|credits?|names?|reports?|adds?|includes?|contains?|ties|links|cites|connects|frames|compares|places|puts|does\s+not|doesn(?:\'|’)t)\b',
         '\b(?:the|this|that)\s+project\s+description\b',
         '\bthe\s+source(?:\'|’)s\s+(?:argument|claim|point|premise|data|figures?|examples?|account|focus|position)\b',
         '\b(?:the|this)\s+writer(?:\'|’)s\s+(?:organization|company|employer|team|firm|school|group)\b',

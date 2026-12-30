@@ -460,7 +460,7 @@ class PublishGateTest extends TestCase
 
     public function test_v140_editorial_fourth_wall_regexes_with_positive_and_negative_counterexamples(): void
     {
-        $this->assertSame('1.6.0', Wordlists::RULES_VERSION);
+        $this->assertSame('1.7.0', Wordlists::RULES_VERSION);
         $gate = app(PublishGate::class);
 
         // 0. AI_CLICHES 移除裸 "but it does not" 误杀（#57 正常转折放行）
@@ -841,6 +841,60 @@ class PublishGateTest extends TestCase
         ] as $s) {
             $res = $gate->check(['title' => 'Coastal Film Production and Brake Inspections', 'body_html' => $this->cleanBody()."<p>{$s}</p>", 'min_words' => 100]);
             $this->assertTrue($res->passed(), "meta_possessive_reviewer false positive on: {$s}");
+        }
+    }
+
+    public function test_v170_residual_meta_narrative_regexes_with_positive_and_negative_counterexamples(): void
+    {
+        $this->assertSame('1.7.0', Wordlists::RULES_VERSION);
+        $gate = app(PublishGate::class);
+
+        // 1. meta_article_possessive_ref (meta_outlet)
+        foreach ([
+            "In the article’s example, a single household shifted peak usage past eight.",
+            "This source's breakdown covers monthly substation costs across three counties.",
+        ] as $s) {
+            $res = $gate->check(['title' => 'Household Peak Usage and Substation Costs', 'body_html' => $this->cleanBody()."<p>{$s}</p>", 'min_words' => 100]);
+            $this->assertContains('meta_outlet', array_column($res->issues, 'rule'), "meta_article_possessive_ref should hit: {$s}");
+        }
+        foreach ([
+            "The company’s example shows how quarterly cash flow responds to rate cuts.",
+            "Open-source licensing governs the repository’s example scripts and test fixtures.",
+        ] as $s) {
+            $res = $gate->check(['title' => 'Quarterly Cash Flow and Licensing Rules', 'body_html' => $this->cleanBody()."<p>{$s}</p>", 'min_words' => 100]);
+            $this->assertTrue($res->passed(), "meta_article_possessive_ref false positive on: {$s}");
+        }
+
+        // 2. meta_source_ties (prompt_leak)
+        foreach ([
+            'The source ties winter freight delays directly to regional rail bottlenecks.',
+            'Later in the same section, the source connects storage shortages to export caps.',
+        ] as $s) {
+            $res = $gate->check(['title' => 'Winter Rail Bottlenecks and Export Caps', 'body_html' => $this->cleanBody()."<p>{$s}</p>", 'min_words' => 100]);
+            $this->assertContains('prompt_leak', array_column($res->issues, 'rule'), "meta_source_ties should hit: {$s}");
+        }
+        foreach ([
+            'The source code ties each worker queue to a separate Redis key prefix.',
+            'Engineers traced the leak to the source pipe behind the basement laundry sink.',
+        ] as $s) {
+            $res = $gate->check(['title' => 'Worker Queue Prefixes and Pipe Inspections', 'body_html' => $this->cleanBody()."<p>{$s}</p>", 'min_words' => 100]);
+            $this->assertTrue($res->passed(), "meta_source_ties false positive on: {$s}");
+        }
+
+        // 3. meta_guide_verbs (meta_outlet)
+        foreach ([
+            'The guide gives commuters step-by-step instructions for regional fare passes.',
+            'In closing, the guide recommends testing backup generators before autumn storms.',
+        ] as $s) {
+            $res = $gate->check(['title' => 'Regional Fare Passes and Generator Readiness', 'body_html' => $this->cleanBody()."<p>{$s}</p>", 'min_words' => 100]);
+            $this->assertContains('meta_outlet', array_column($res->issues, 'rule'), "meta_guide_verbs should hit: {$s}");
+        }
+        foreach ([
+            'The field guide gives hikers elevation profiles for six Cascade trailheads.',
+            'Our museum guide recommends arriving before noon to tour the glass pavilion.',
+        ] as $s) {
+            $res = $gate->check(['title' => 'Cascade Trailheads and Museum Visiting Hours', 'body_html' => $this->cleanBody()."<p>{$s}</p>", 'min_words' => 100]);
+            $this->assertTrue($res->passed(), "meta_guide_verbs false positive on: {$s}");
         }
     }
 }

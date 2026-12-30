@@ -282,7 +282,8 @@ class StoryMatcher
             $srcCoreB = self::coreTokens($cmpSrcB, $opts);
             $srcStats = self::pairMetrics($srcCoreA, $srcCoreB);
             $srcHit = ($srcStats['shared'] >= 3 && $srcStats['jaccard'] >= 0.50 && $srcStats['overlap_coeff'] >= 0.70)
-                || ($srcStats['shared'] >= 4 && $srcStats['jaccard'] >= 0.40 && $srcStats['overlap_coeff'] >= 0.55);
+                || ($srcStats['shared'] >= 4 && $srcStats['jaccard'] >= 0.40 && $srcStats['overlap_coeff'] >= 0.55)
+                || ($srcStats['shared'] >= 4 && $srcStats['jaccard'] >= 0.35 && $srcStats['overlap_coeff'] >= 0.65);
 
             // 极短源题（<=3 核心词且 jaccard >= 0.60, ov >= 0.85）或共享 >= 2 个源题专名锚点时，只要改写题也有交集即判定同事件
             if (! $srcHit && $stats['shared'] >= 1) {
