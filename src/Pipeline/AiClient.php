@@ -78,6 +78,7 @@ class AiClient
         $response = null;
         $failure = null;
         $cooldown = 0;
+        $jsonDiagnostic = null;
 
         try {
             if ($singleAttempt && $this->coolingDown()) {
@@ -97,10 +98,12 @@ class AiClient
                     throw: true
                 );
             }
-            $response = $gateway->send($request, $instructions, GatewayRequest::encode($input), $sampling, $maxTokens)->throw();
+            $cacheKey = GatewayRequest::resolveCacheKey($instructions, $stage, (string) $cfg->get('project', ''));
+            $response = $gateway->send($request, $instructions, GatewayRequest::encode($input), $sampling, $maxTokens, cacheKey: $cacheKey)->throw();
             $payload = $response->json();
             if ($singleAttempt && ! is_array($payload)) {
                 $failure = 'invalid_json';
+                $jsonDiagnostic = self::diagnoseJsonFailure((string) $response->body());
                 throw new RuntimeException('AI 返回的不是 JSON');
             }
 
@@ -116,6 +119,7 @@ class AiClient
                 return self::decodeJsonObject($text);
             } catch (RuntimeException $e) {
                 $failure = 'invalid_json';
+                $jsonDiagnostic = self::diagnoseJsonFailure($text);
                 throw $singleAttempt ? new RuntimeException('AI 返回的不是 JSON') : $e;
             }
         } catch (RequestException $e) {
@@ -161,7 +165,8 @@ class AiClient
                 'completion_tokens' => $output,
                 'failure' => $failure,
                 'cooldown_seconds' => $cooldown,
-            ] + GatewayRequest::metrics($instructions, $stage, $inputTokens, $cached, (array) ($input['issues'] ?? []));
+            ] + ($jsonDiagnostic !== null ? ['json_error' => $jsonDiagnostic] : [])
+              + GatewayRequest::metrics($instructions, $stage, $inputTokens, $cached, (array) ($input['issues'] ?? []), $gateway->lastRequestMeta ?? []);
             if ($singleAttempt) {
                 $context += ['input' => $inputTokens ?? 0, 'cached' => $cached ?? 0, 'output' => $output ?? 0];
             }
@@ -170,60 +175,256 @@ class AiClient
     }
 
     /**
-     * 容错解析 JSON 对象：剥离首尾代码块与非法控制字符，修复尾逗号，必要时截取最外层 {...}。
-     * 失败时带上 json_last_error_msg() 与长度诊断，便于快速定位模型畸形输出。
+     * 无损容错解析 JSON 对象：
+     * 1) 剥离 UTF-8 BOM 与 Markdown 代码块（支持前后附带说明文字）；
+     * 2) 以字符串感知的括号配对提取完整 {...}；
+     * 3) 仅在字符串字面量内转义裸换行/回车/制表与多余 \'，仅在字符串外剔除尾逗号、NBSP 与零宽字符；
+     *    不修改合法字符串内容，也不对截断 JSON 做危险猜补。
      *
      * @return array<string, mixed>
      */
     public static function decodeJsonObject(string $text): array
     {
-        $cleaned = trim((string) preg_replace('/^```[a-z]*\s*|\s*```$/i', '', trim($text)));
-        $cleaned = (string) preg_replace('/[\x00-\x08\x0B\x0C\x0E-\x1F]/', '', $cleaned);
+        $stripped = preg_replace('/^\xEF\xBB\xBF/', '', $text) ?? $text;
+        $trimmed = trim($stripped);
+        $cleaned = trim((string) preg_replace('/^```[a-z0-9_-]*\s*|\s*```$/i', '', $trimmed));
 
-        $tryDecode = static function (string $json): ?array {
-            $data = json_decode($json, true);
+        $candidates = [$cleaned];
+        if (preg_match_all('/```(?:json)?\s*\R([\s\S]*?)\R?```/i', $trimmed, $fenceMatches)) {
+            foreach ($fenceMatches[1] as $block) {
+                $block = trim($block);
+                if ($block !== '') {
+                    $candidates[] = $block;
+                }
+            }
+        }
+        foreach (self::extractBalancedJsonObjects($cleaned) as $span) {
+            $candidates[] = $span;
+        }
+
+        $candidates = array_values(array_unique(array_filter($candidates, static fn (string $c): bool => $c !== '')));
+        $lastCode = JSON_ERROR_SYNTAX;
+        $lastMsg = 'Syntax error';
+
+        foreach ($candidates as $candidate) {
+            $data = json_decode($candidate, true);
             if (is_array($data)) {
                 return $data;
             }
-            // 移除对象/数组闭合前的尾逗号（常见模型 JSON 小毛病）
-            $noTrailing = (string) preg_replace('/,\s*([}\]])/', '$1', $json);
-            if ($noTrailing !== $json) {
-                $data = json_decode($noTrailing, true);
+            $lastCode = json_last_error();
+            $lastMsg = json_last_error_msg();
+
+            $sanitized = self::sanitizeJsonStructure($candidate);
+            if ($sanitized !== $candidate) {
+                $data = json_decode($sanitized, true);
                 if (is_array($data)) {
                     return $data;
                 }
-            }
-
-            return null;
-        };
-
-        if (($data = $tryDecode($cleaned)) !== null) {
-            return $data;
-        }
-
-        if (preg_match('/\{.*\}/s', $cleaned, $m) && ($data = $tryDecode($m[0])) !== null) {
-            return $data;
-        }
-
-        // 兜底：若存在裸换行/制表符落在 JSON 字符串字面量内（CTRL_CHAR），转义后再试一次
-        if (json_last_error() === JSON_ERROR_CTRL_CHAR) {
-            $escaped = str_replace(["\r\n", "\r", "\n", "\t"], ['\\n', '\\n', '\\n', '\\t'], $m[0] ?? $cleaned);
-            if (($data = $tryDecode($escaped)) !== null) {
-                return $data;
+                if ($lastCode === JSON_ERROR_CTRL_CHAR) {
+                    $lastCode = json_last_error();
+                    $lastMsg = json_last_error_msg();
+                }
             }
         }
 
-        $reason = json_last_error_msg();
         $len = mb_strlen($cleaned);
         $tail = mb_substr($cleaned, max(0, $len - 120));
 
         throw new RuntimeException(sprintf(
             'AI 返回的不是合法 JSON（%s, len=%d）：%s … %s',
-            $reason,
+            $lastMsg,
             $len,
             Str::limit($cleaned, 160),
             $tail
         ));
+    }
+
+    /**
+     * 安全生成无效 JSON 的结构诊断，不含任何响应原文或密钥。
+     *
+     * @return array{response_bytes: int, json_error_code: int, json_error_msg: string, has_open_brace: bool, has_close_brace: bool, starts_with_brace: bool, ends_with_brace: bool, had_code_fence: bool}
+     */
+    public static function diagnoseJsonFailure(string $raw): array
+    {
+        $trimmed = trim(preg_replace('/^\xEF\xBB\xBF/', '', $raw) ?? $raw);
+        $noFence = trim((string) preg_replace('/^```[a-z0-9_-]*\s*|\s*```$/i', '', $trimmed));
+        $sanitized = self::sanitizeJsonStructure($noFence);
+        json_decode($sanitized, true);
+
+        return [
+            'response_bytes' => strlen($raw),
+            'json_error_code' => json_last_error(),
+            'json_error_msg' => json_last_error_msg(),
+            'has_open_brace' => str_contains($noFence, '{'),
+            'has_close_brace' => str_contains($noFence, '}'),
+            'starts_with_brace' => str_starts_with(ltrim($noFence), '{'),
+            'ends_with_brace' => str_ends_with(rtrim($noFence), '}'),
+            'had_code_fence' => str_contains($trimmed, '```'),
+        ];
+    }
+
+    /** @return list<string> */
+    private static function extractBalancedJsonObjects(string $text): array
+    {
+        $objects = [];
+        $len = strlen($text);
+        $depth = 0;
+        $start = null;
+        $inString = false;
+        $escape = false;
+
+        for ($i = 0; $i < $len; $i++) {
+            $ch = $text[$i];
+            if ($inString) {
+                if ($escape) {
+                    $escape = false;
+                } elseif ($ch === '\\') {
+                    $escape = true;
+                } elseif ($ch === '"') {
+                    $inString = false;
+                }
+
+                continue;
+            }
+
+            if ($depth > 0 && $ch === '"') {
+                $inString = true;
+
+                continue;
+            }
+
+            if ($ch === '{') {
+                if ($depth === 0) {
+                    $start = $i;
+                }
+                $depth++;
+            } elseif ($ch === '}' && $depth > 0) {
+                $depth--;
+                if ($depth === 0 && $start !== null) {
+                    $objects[] = substr($text, $start, $i - $start + 1);
+                    $start = null;
+                }
+            }
+        }
+
+        return $objects;
+    }
+
+    /** 单遍状态机：字符串外清理 BOM/NBSP/零宽字符与合法值后的尾逗号，字符串内转义裸换行/制表及多余 \'。 */
+    private static function sanitizeJsonStructure(string $json): string
+    {
+        $out = '';
+        $len = strlen($json);
+        $inString = false;
+        $heldComma = false;
+        $lastSignificantOutside = 'open';
+
+        for ($i = 0; $i < $len; $i++) {
+            $ch = $json[$i];
+            $ord = ord($ch);
+
+            if ($inString) {
+                if ($ch === '\\') {
+                    $next = $json[$i + 1] ?? '';
+                    if ($next === "'") {
+                        $out .= "'";
+                        $i++;
+                    } elseif ($next !== '') {
+                        $out .= '\\'.$next;
+                        $i++;
+                    } else {
+                        $out .= '\\';
+                    }
+                } elseif ($ch === '"') {
+                    $out .= '"';
+                    $inString = false;
+                    $lastSignificantOutside = 'value';
+                } elseif ($ch === "\r") {
+                    if (($json[$i + 1] ?? '') === "\n") {
+                        $i++;
+                    }
+                    $out .= '\\n';
+                } elseif ($ch === "\n") {
+                    $out .= '\\n';
+                } elseif ($ch === "\t") {
+                    $out .= '\\t';
+                } elseif ($ord >= 0x20) {
+                    $out .= $ch;
+                }
+
+                continue;
+            }
+
+            if ($ch === "\xEF" && substr($json, $i, 3) === "\xEF\xBB\xBF") {
+                $i += 2;
+
+                continue;
+            }
+            if ($ch === "\xE2" && isset($json[$i + 2]) && $json[$i + 1] === "\x80" && ord($json[$i + 2]) >= 0x8B && ord($json[$i + 2]) <= 0x8D) {
+                $i += 2;
+
+                continue;
+            }
+            if ($ch === "\xC2" && ($json[$i + 1] ?? '') === "\xA0") {
+                $out .= ' ';
+                $i++;
+
+                continue;
+            }
+
+            if ($ch === ' ' || $ch === "\t" || $ch === "\n" || $ch === "\r") {
+                $out .= $ch;
+
+                continue;
+            }
+            if ($ord < 0x20) {
+                continue;
+            }
+
+            if ($ch === ',') {
+                if (! $heldComma && $lastSignificantOutside === 'value') {
+                    $heldComma = true;
+                } else {
+                    if ($heldComma) {
+                        $out .= ',';
+                        $heldComma = false;
+                    }
+                    $out .= ',';
+                    $lastSignificantOutside = 'open';
+                }
+
+                continue;
+            }
+
+            if ($ch === '}' || $ch === ']') {
+                $heldComma = false;
+                $out .= $ch;
+                $lastSignificantOutside = 'value';
+
+                continue;
+            }
+
+            if ($heldComma) {
+                $out .= ',';
+                $heldComma = false;
+            }
+
+            if ($ch === '"') {
+                $out .= '"';
+                $inString = true;
+
+                continue;
+            }
+
+            $out .= $ch;
+            $lastSignificantOutside = ($ch === '{' || $ch === '[' || $ch === ':') ? 'open' : 'value';
+        }
+
+        if ($heldComma) {
+            $out .= ',';
+        }
+
+        return $out;
     }
 
     /** 容错提取字符串字段，防模型偶发把标量返回成数组导致类型错误 */

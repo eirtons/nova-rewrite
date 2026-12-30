@@ -24,4 +24,11 @@ class RevisionBudgetTest extends TestCase
         $this->assertSame(1200, RevisionBudget::target(500, 600, 1200, true));
         $this->assertSame(1200, RevisionBudget::target(800, 600, 1200, false));
     }
+
+    public function test_expansion_words_includes_realistic_buffer_for_partial_patch(): void
+    {
+        $this->assertSame(35, RevisionBudget::expansionWords(10));
+        $this->assertSame(65, RevisionBudget::expansionWords(40));
+        $this->assertSame(135, RevisionBudget::expansionWords(100));
+    }
 }

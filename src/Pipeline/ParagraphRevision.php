@@ -22,49 +22,99 @@ final class ParagraphRevision
      * @param  callable(string, array, array): ?array  $request
      * @param  callable(array): bool  $accept
      * @param  callable(): array  $fallback
+     * @param  (callable(array{revision_id: string, outcome: string, reason: ?string, issue_codes: list<string>}): void)|null  $onOutcome
      */
     public static function revise(
         array $draft, array $issues, string $facts, int $minimum,
         callable $request, callable $accept, callable $fallback, string $bodyKey = 'content',
+        ?callable $onOutcome = null,
     ): array {
+        $revisionId = substr(bin2hex(random_bytes(6)), 0, 12);
+        $codes = array_values(array_unique(array_map(fn ($issue) => (string) ($issue['code'] ?? $issue['rule'] ?? ''), $issues)));
+        $notify = static function (string $outcome, ?string $reason = null) use ($onOutcome, $revisionId, $codes): void {
+            if ($onOutcome !== null) {
+                $onOutcome([
+                    'revision_id' => $revisionId,
+                    'outcome' => $outcome,
+                    'reason' => $reason,
+                    'issue_codes' => $codes,
+                ]);
+            }
+        };
+
         $html = $draft[$bodyKey] ?? '';
         $target = self::locate($html, $issues, $facts);
         if (! $target) {
+            $notify('skipped_to_fallback', 'target_not_located');
+
             return $fallback();
         }
 
-        $codes = array_values(array_unique(array_map(fn ($issue) => $issue['code'] ?? $issue['rule'] ?? '', $issues)));
         $gap = $minimum - TextTools::wordCount($html);
         if ($target->original === '') {
             if ($gap <= 0 || $gap > 120) {
+                $notify('skipped_to_fallback', 'gap_out_of_range');
+
                 return $fallback();
             }
             $payload = [
-                'additional_words' => $gap + 15,
+                'additional_words' => RevisionBudget::expansionWords($gap),
                 'section' => $target->paragraph,
                 'draft' => $html,
                 'source' => $facts,
             ];
         } else {
             if ($gap > 0) {
+                $notify('skipped_to_fallback', 'below_min_words');
+
                 return $fallback();
             }
             $payload = ['paragraph' => $target->paragraph, 'issues' => array_column($issues, 'fix')];
             if (in_array('number_check', $codes, true)) {
                 $payload['evidence'] = (new NumberCheck)->evidence($target->paragraph, $facts);
                 if (! $payload['evidence']) {
+                    $notify('skipped_to_fallback', 'no_numeric_evidence');
+
                     return $fallback();
                 }
             }
         }
 
-        $patch = $target->apply($request($target->instructions(), $payload, $codes) ?? []);
-        if ($patch === null || str_contains($patch, '[INSUFFICIENT_CONTENT]') || TextTools::wordCount($patch) < $minimum) {
+        $patchResponse = $request($target->instructions(), $payload, $codes) ?? [];
+        $patchText = $patchResponse['paragraph'] ?? null;
+        if (is_string($patchText) && str_contains($patchText, '[INSUFFICIENT_CONTENT]')) {
+            $notify('fallback', 'insufficient_content');
+
+            return $fallback();
+        }
+
+        $patch = $target->apply($patchResponse);
+        if ($patch === null) {
+            $notify('fallback', 'invalid_patch_response');
+
+            return $fallback();
+        }
+        if (str_contains($patch, '[INSUFFICIENT_CONTENT]')) {
+            $notify('fallback', 'insufficient_content');
+
+            return $fallback();
+        }
+        if (TextTools::wordCount($patch) < $minimum) {
+            $notify('fallback', 'below_min_words_after_patch');
+
             return $fallback();
         }
         $draft[$bodyKey] = $patch;
 
-        return $accept($draft) ? $draft : $fallback();
+        if ($accept($draft)) {
+            $notify('direct_pass', null);
+
+            return $draft;
+        }
+
+        $notify('fallback', 'gate_rejected_after_patch');
+
+        return $fallback();
     }
 
     public static function locate(string $html, array $issues, string $facts): ?self
@@ -119,13 +169,14 @@ final class ParagraphRevision
     public function apply(array $response): ?string
     {
         $text = $response['paragraph'] ?? null;
-        if (count($response) !== 1 || ! is_string($text) || trim($text) === ''
-            || self::normalize($text) === self::normalize($this->paragraph)
-            || preg_match('/[<>\r\n]|https?:\/\//i', $text)) {
+        $trimmed = is_string($text) ? trim($text) : '';
+        if (count($response) !== 1 || ! is_string($text) || $trimmed === ''
+            || self::normalize($trimmed) === self::normalize($this->paragraph)
+            || preg_match('/[<>\r\n]|https?:\/\//i', $trimmed)) {
             return null;
         }
 
-        $replacement = htmlspecialchars(trim($text), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+        $replacement = htmlspecialchars($trimmed, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
         if ($this->original === '') {
             $replacement = '<p>'.$replacement."</p>\n";
         }

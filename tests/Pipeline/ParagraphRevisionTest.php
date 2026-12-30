@@ -74,10 +74,44 @@ class ParagraphRevisionTest extends TestCase
         $draft = ['content' => '<h2>A</h2><p>First line.</p><h2>B</h2><p>End.</p>'];
         $issues = [['rule' => 'too_short']];
         $request = fn () => throw new \RuntimeException('timeout');
+        $outcomes = [];
         $this->assertSame(['full'], ParagraphRevision::revise(
-            $draft, $issues, 'Facts', 400, $request, fn () => true, fn () => ['full']
+            $draft, $issues, 'Facts', 400, $request, fn () => true, fn () => ['full'],
+            onOutcome: function (array $outcome) use (&$outcomes): void {
+                $outcomes[] = $outcome;
+            }
         ));
+        $this->assertCount(1, $outcomes);
+        $this->assertSame('skipped_to_fallback', $outcomes[0]['outcome']);
+        $this->assertSame('gap_out_of_range', $outcomes[0]['reason']);
+        $this->assertSame(12, strlen($outcomes[0]['revision_id']));
+
         $this->expectExceptionMessage('timeout');
         ParagraphRevision::revise($draft, $issues, 'Facts', 40, $request, fn () => true, fn () => $this->fail());
+    }
+
+    public function test_trims_harmless_newlines_and_records_outcome_correlation_on_pass_or_fallback(): void
+    {
+        $draft = ['content' => '<h2>One</h2><p>Initial.</p><h2>Two</h2><p>Closing.</p>'];
+        $outcomes = [];
+        $accepted = ParagraphRevision::revise(
+            $draft,
+            [['code' => 'too_short']],
+            'Facts for expansion.',
+            12,
+            request: function (string $instructions, array $payload) {
+                $this->assertGreaterThanOrEqual(30, $payload['additional_words']);
+
+                return ['paragraph' => "Expanded with verified operational background details for readers.\n"];
+            },
+            accept: fn () => true,
+            fallback: fn () => $this->fail('Should pass directly without full revision'),
+            onOutcome: function (array $outcome) use (&$outcomes): void {
+                $outcomes[] = $outcome;
+            }
+        );
+        $this->assertStringContainsString('<p>Expanded with verified operational background details for readers.</p>', $accepted['content']);
+        $this->assertSame('direct_pass', $outcomes[0]['outcome']);
+        $this->assertNull($outcomes[0]['reason']);
     }
 }

@@ -55,4 +55,20 @@ class NumberCheckTest extends TestCase
         $issues = $checker->issues($body, $facts);
         $this->assertCount(2, $issues);
     }
+
+    public function test_evidence_matches_short_alphanumeric_terms_and_attaches_preceding_subject(): void
+    {
+        $checker = new NumberCheck;
+        $facts = 'Solar installers cut prices 10% in May. '
+            .'Rivian opened its EV plant on Tuesday. '
+            .'It will add 7,500 EV jobs across Q3 operations. '
+            .'Unrelated transit ridership rose 4% in June.';
+        $draft = '<p>Rivian EV plant jobs in Q3 could reach 9,900.</p>';
+
+        $evidence = $checker->evidence($draft, $facts);
+
+        $this->assertNotEmpty($evidence);
+        $this->assertStringContainsString('7,500', $evidence[0]);
+        $this->assertStringContainsString('Rivian opened its EV plant on Tuesday.', $evidence[0]);
+    }
 }

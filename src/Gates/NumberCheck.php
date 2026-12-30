@@ -35,32 +35,106 @@ class NumberCheck
         );
     }
 
-    /** 用可疑句中的共同词优先挑选含数字的原文证据；不把待核实的数字当作匹配条件。 */
+    /** 用可疑句、相邻上下文及单位亲和度挑选含数字的原文证据，必要时附带前一句主语补全指代。 */
     public function evidence(string $draft, string $facts): array
     {
-        $split = static fn (string $text) => preg_split('/(?<=[.!?])\s+|\R/u', TextTools::blockPlainText($text), -1, PREG_SPLIT_NO_EMPTY) ?: [];
-        $terms = static function (string $text): array {
-            preg_match_all('/[a-z]{4,}/', strtolower($text), $matches);
+        $split = static fn (string $text): array => array_values(array_filter(
+            array_map('trim', preg_split('/(?<=[.!?])\s+|\R/u', TextTools::blockPlainText($text), -1, PREG_SPLIT_NO_EMPTY) ?: []),
+            static fn (string $line): bool => $line !== ''
+        ));
+        $stopwords = [
+            'about' => true, 'after' => true, 'also' => true, 'an' => true, 'and' => true, 'are' => true,
+            'before' => true, 'but' => true, 'by' => true, 'for' => true, 'from' => true, 'had' => true,
+            'has' => true, 'have' => true, 'her' => true, 'his' => true, 'in' => true, 'into' => true,
+            'its' => true, 'less' => true, 'more' => true, 'most' => true, 'not' => true, 'of' => true,
+            'on' => true, 'only' => true, 'or' => true, 'over' => true, 'per' => true, 'than' => true,
+            'that' => true, 'the' => true, 'their' => true, 'them' => true, 'then' => true, 'there' => true,
+            'these' => true, 'they' => true, 'this' => true, 'those' => true, 'to' => true, 'under' => true,
+            'was' => true, 'were' => true, 'when' => true, 'where' => true, 'which' => true, 'who' => true,
+            'will' => true, 'with' => true, 'would' => true,
+        ];
+        $terms = static function (string $text) use ($stopwords): array {
+            preg_match_all('/[a-z0-9]{2,}/', strtolower($text), $matches);
 
-            return array_unique($matches[0]);
+            $filtered = [];
+            foreach ($matches[0] as $token) {
+                if (ctype_digit($token) || isset($stopwords[$token])) {
+                    continue;
+                }
+                $filtered[] = $token;
+            }
+
+            return array_values(array_unique($filtered));
         };
+        $unitsOf = static function (string $text): array {
+            preg_match_all('/(?:\$|€|£|%|\b(?:percent|million|billion|thousand|kwh|kw|mph|miles?|weeks?|months?|days?|hours?|minutes?)\b)/i', $text, $m);
+
+            return array_values(array_unique(array_map('strtolower', $m[0])));
+        };
+
         $allowed = $this->figures($facts, true);
+        $draftSentences = $split($draft);
+        $flaggedIndexes = [];
         $keywords = [];
-        foreach ($split($draft) as $sentence) {
+        $contextKeywords = [];
+        $flaggedUnits = [];
+
+        foreach ($draftSentences as $idx => $sentence) {
             if (array_diff($this->figures($sentence, false), $allowed)) {
+                $flaggedIndexes[] = $idx;
                 $keywords = array_merge($keywords, $terms($sentence));
+                $flaggedUnits = array_merge($flaggedUnits, $unitsOf($sentence));
+                foreach ([$idx - 1, $idx + 1] as $adj) {
+                    if (isset($draftSentences[$adj])) {
+                        $contextKeywords = array_merge($contextKeywords, $terms($draftSentences[$adj]));
+                    }
+                }
             }
         }
+        $keywords = array_values(array_unique($keywords));
+        $contextKeywords = array_values(array_unique(array_diff($contextKeywords, $keywords)));
+        $flaggedUnits = array_values(array_unique($flaggedUnits));
 
-        $scores = [];
-        foreach ($split($facts) as $sentence) {
-            if (mb_strlen($sentence) <= 600 && $this->figures($sentence, true)) {
-                $scores[$sentence] = count(array_intersect($terms($sentence), $keywords));
+        $factSentences = $split($facts);
+        $factTermMap = array_map($terms, $factSentences);
+        $scored = [];
+        foreach ($factSentences as $idx => $sentence) {
+            if (mb_strlen($sentence) > 800 || ! $this->figures($sentence, true)) {
+                continue;
             }
-        }
-        arsort($scores);
+            $directHits = count(array_intersect($factTermMap[$idx], $keywords));
+            $contextHits = count(array_intersect($factTermMap[$idx], $contextKeywords));
+            $neighborTerms = array_merge($factTermMap[$idx - 1] ?? [], $factTermMap[$idx + 1] ?? []);
+            $neighborHits = $neighborTerms !== [] ? min(2, count(array_intersect(array_unique($neighborTerms), $keywords))) : 0;
+            $unitHits = count(array_intersect($unitsOf($sentence), $flaggedUnits));
 
-        return array_map('strval', array_slice(array_keys($scores), 0, 4));
+            $score = ($directHits * 10) + ($unitHits * 3) + ($contextHits * 2) + $neighborHits;
+            $scored[$idx] = ['score' => $score, 'direct' => $directHits, 'sentence' => $sentence];
+        }
+
+        uasort($scored, static function (array $a, array $b): int {
+            if ($a['score'] !== $b['score']) {
+                return $b['score'] <=> $a['score'];
+            }
+
+            return $b['direct'] <=> $a['direct'];
+        });
+
+        $evidence = [];
+        foreach (array_slice(array_keys($scored), 0, 4) as $idx) {
+            $entry = $factSentences[$idx];
+            $prev = $factSentences[$idx - 1] ?? null;
+            $anaphoric = preg_match('/^(?:it|they|this|that|these|those|he|she|its|their|the\s+(?:figure|rate|share|model|company|agency|regulator|automaker|plan|report))\b/i', $entry) === 1;
+            if ($prev !== null
+                && ($anaphoric || $scored[$idx]['direct'] <= 1)
+                && count(array_intersect($factTermMap[$idx - 1], $keywords)) >= 1
+                && mb_strlen($prev.' '.$entry) <= 600) {
+                $entry = $prev.' '.$entry;
+            }
+            $evidence[] = $entry;
+        }
+
+        return $evidence;
     }
 
     /** @return list<string> */

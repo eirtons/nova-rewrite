@@ -21,4 +21,10 @@ final class RevisionBudget
     {
         return max($minimum, $trim && $current >= $minimum ? min($target, $current) : $target);
     }
+
+    /** 局部小幅扩写目标增加比例余量，避免模型按紧绷字数输出后再次跌破下限回退全文修订。 */
+    public static function expansionWords(int $gap, int $buffer = 25): int
+    {
+        return max(15, $gap + max($buffer, (int) ceil($gap * 0.35)));
+    }
 }

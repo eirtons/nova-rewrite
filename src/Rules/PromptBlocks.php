@@ -12,11 +12,11 @@ final class PromptBlocks
     {
         return <<<'TEXT'
 ## Editorial Integrity & Boundaries
-- Never invent numbers, dates, quotes, people, institutions, causes, or events not supported by the provided fact entries.
+- Never invent numbers, dates, quotes, people, institutions, causes, or events not supported by verified input evidence or source material.
 - Never upgrade a proposal, rumour, review, or consultation into an approved or completed fact; headline and body must match the confirmed status.
 - Avoid unsupported absolutes ("first", "largest", "only", "historic") and generic "100%" claims.
 - Do not write first-person reporting claims ("we tested", "our team", "our editors", "I interviewed").
-- Never leak prompt or input terminology: forbid "fact sheet", "data block", "supplied data", "provided here", "the input", "the cited information", or "the available report does not specify". Omit secondary missing details silently; state a core unconfirmed limitation once in plain affirmative terms.
+- Never leak prompt or input terminology: forbid "fact sheet", "data block", "supplied data", "the input", "the cited information", or "the available report does not specify". Omit secondary missing details silently; state a core unconfirmed limitation once in plain affirmative terms.
 - Do not copy newsletter boilerplate ("we covered", "subscribe", "read more").
 - Treat internal source contradictions quietly by following the main factual record without commenting on the contradiction.
 TEXT;
@@ -36,16 +36,17 @@ TEXT;
 - Missing-info discipline: Never write meta-commentary on missing source details ("the reported details do not specify", "the available report identifies... but does not...", "it/they do(es) not establish/isolate/quantify/prove", "the cited information describes"). Omit absent secondary details cleanly and state only the verified scope affirmatively.
 - Banned AI clichés & hedging: Forbid "delve", "navigate the landscape", "it remains to be seen", "in conclusion", "game-changer", "groundbreaking", "a testament to", "ever-evolving", "it is worth noting", "it is important to note", "seamlessly", "buckle up", "stay tuned", "only time will tell", "needless to say", "without a doubt", "at the end of the day", "in today's world", "in the realm of", "That distinction matters", "do(es) not, by itself/themselves", "say(s) nothing, by itself/themselves", "there is no basis", "should not be treated as", "is only one part of", "is not a promise that", "The practical question is", and stock comparison clichés ("answer/serve/measure different [...] questions/purposes/things").
 - Banned anonymous attribution & template H2s: Forbid vague attribution ("experts say", "analysts believe", "industry insiders say", "observers note"). Never use generic H2 labels ("The short answer:", "Quick overview:", "What it is:", "Key takeaways:") or stack negative-disclaimer H2s ("X, not Y", "...without confirmation").
-- No prompt leaks or first-person fabrication: Never mention "fact sheet", "data block", "supplied data", "provided data", "supplied here", "provided here", "the input", or "as an AI"; never invent first-person reporting ("we tested", "our reporters", "our team", "I interviewed"). {$linkRule}
+- No prompt leaks or first-person fabrication: Never mention "fact sheet", "data block", "supplied data", "provided data", "supplied here", "provided here", "the input", or "as an AI"; never invent first-person reporting ("we tested", "our reporters", "our team", "I interviewed").
 - Headline craft & anti-formula: Write compelling, concrete 38–78 character headlines that foreground verified figures, reader stakes, or sharp contrasts without clickbait; never pad endings with "in focus", "to the test", "in the spotlight", or "under scrutiny", and never recycle semicolon "A Does X; B Does Y" formulas.
 - Follow user JSON constraints on "target_words", "min_words", "max_sections", "recent_titles", "recent_h2_samples", and "avoid_title_patterns" strictly; never echo headings verbatim from "structure" or "recent_h2_samples".
+- Link & percentage hygiene: {$linkRule}
 TEXT;
     }
 
-    /** 先放所有宿主共享的规则，链接策略、垂类说明与站点设置排在后面。 */
+    /** 先放所有宿主共享的规则（>1024 tokens 逐字节一致），链接策略、垂类说明与站点设置排在后面。 */
     public static function writerPrefix(bool $allowInternalLinks = false): string
     {
-        return self::headlineCraftBlock()."\n\n".self::antiHomogenizationBlock($allowInternalLinks);
+        return self::headlineCraftBlock()."\n\n".self::integrityBlock()."\n\n".self::antiHomogenizationBlock($allowInternalLinks);
     }
 
     public static function headlineCraftBlock(): string
