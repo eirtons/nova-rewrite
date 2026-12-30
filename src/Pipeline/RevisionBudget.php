@@ -16,6 +16,21 @@ final class RevisionBudget
         return max($minimum, (int) floor($current * $retain));
     }
 
+    /**
+     * 修订验收底线：只守住分级后的 $minimum 绝对底线并防止极端腰斩（< 60%），
+     * 避免把删掉重复/AI 套话后的精简干净稿误杀（不再死卡初稿 80%/75%）。
+     */
+    public static function acceptFloor(int $current, int $minimum, bool $isExpand = false, float $retain = 0.60): int
+    {
+        if ($isExpand) {
+            return $minimum;
+        }
+
+        $safeRatio = min(0.75, max(0.50, $retain));
+
+        return max($minimum, (int) floor($current * $safeRatio));
+    }
+
     /** 稿件已达标且仅需删改时，避免追高目标字数。 */
     public static function target(int $current, int $minimum, int $target, bool $trim): int
     {
@@ -26,6 +41,40 @@ final class RevisionBudget
     public static function expansionWords(int $gap, int $buffer = 25): int
     {
         return max(15, $gap + max($buffer, (int) ceil($gap * 0.35)));
+    }
+
+    /**
+     * 按源稿实质词数分级计算字数预算（220–450 词下限 ~380 词、450–800 词 ~500 词、800+ 词 ~600 词），
+     * 防止短源稿被迫注水复读或修订删套话后被一刀切 600 误杀。
+     *
+     * @return array{0: int, 1: int} [targetWords, minWords]
+     */
+    public static function tieredWordTargets(
+        int $sourceWords,
+        int $shortMin = 380,
+        int $midMin = 500,
+        int $longMin = 600,
+        int $maxTarget = 1100,
+    ): array {
+        $sourceWords = max(0, $sourceWords);
+        $shortMin = max(300, $shortMin);
+        $midMin = max($shortMin, $midMin);
+        $longMin = max($midMin, $longMin);
+
+        if ($sourceWords < 450) {
+            $target = max($shortMin + 70, min(520, (int) round(max(450, $sourceWords * 1.15) / 10) * 10));
+
+            return [$target, $shortMin];
+        }
+        if ($sourceWords < 800) {
+            $target = max(600, min(720, (int) round($sourceWords * 0.90 / 10) * 10));
+
+            return [$target, $midMin];
+        }
+
+        $target = min($maxTarget, max(750, (int) round($sourceWords * 0.85 / 10) * 10));
+
+        return [$target, $longMin];
     }
 
     /**

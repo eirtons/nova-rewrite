@@ -197,4 +197,62 @@ final class StockImageMatcherTest extends TestCase
         );
         $this->assertSame(['modern walnut sideboard'], StockImageMatcher::normalizePreferredQueries('Modern Walnut Sideboard, 123, a'));
     }
+
+    public function test_v262_phrase_matching_brand_safety_guards_and_concrete_food_tokens(): void
+    {
+        // 1. 多词短语匹配优先，禁止把 traditional ira / small business / machine learning / March Madness 拆成高歧义单字
+        $this->assertFalse(StockImageMatcher::matchesDomainPhrases(
+            'traditional, traditional clothing, kimono, geisha, asia',
+            'https://pixabay.com/photos/girls-asia-kimono-geishas-ceremony-1822521/',
+            ['traditional ira', 'roth ira'],
+            [],
+            'retirement'
+        ));
+        $this->assertTrue(StockImageMatcher::matchesDomainPhrases(
+            'traditional ira, retirement planning, finance, tax',
+            'https://pixabay.com/photos/retirement-planning-tax-12345/',
+            ['traditional ira', 'roth ira'],
+            [],
+            'retirement'
+        ));
+        $this->assertFalse(StockImageMatcher::matchesDomainPhrases(
+            'small, toy, figurine, minifigure',
+            'https://pixabay.com/photos/lego-toys-figurines-1044891/',
+            ['small business'],
+            [],
+            'smallbiz'
+        ));
+        $this->assertNotContains('march', StockImageMatcher::tokenizeTitleForScoring('Ernie Johnson Plans to Keep March Madness for Two More Years', ['sports']));
+        $this->assertNotContains('cup', StockImageMatcher::tokenizeTitleForScoring('World Cup Qualification Schedule Sets Dates', ['sports']));
+        $this->assertNotContains('plate', StockImageMatcher::tokenizeTitleForScoring('Can a License Plate Become a Tray, Birdhouse or Pendant Light?', ['home']));
+
+        // 2. 具象实词 eggplant/aubergine/sage/milk 移出通用忽略词，且单词 range 不再误映射炉灶
+        $foodTokens = StockImageMatcher::tokenizeTitleForScoring('Grilled Eggplant With Sage and Milk Glaze', ['grilling']);
+        $this->assertContains('eggplant', $foodTokens);
+        $this->assertContains('sage', $foodTokens);
+        $this->assertContains('milk', $foodTokens);
+
+        $shotgunTokens = StockImageMatcher::tokenizeTitleForScoring('Duck Shotguns Range From $699 to $2,500 in Field Tests', ['outdoors']);
+        $this->assertNotContains('stove', $shotgunTokens);
+        $this->assertNotContains('oven', $shotgunTokens);
+
+        // 3. 品牌安全黑名单 + 跨垂类守卫（含 climate/environment/ecology/conservation 放行自然组）
+        $this->assertFalse(StockImageMatcher::passesIngestionGuards('water, drop, toilet, nature, gout', 'https://pixabay.com/photos/water-drop-toilet-nature-gout-4531474/', '', ['gadgets']));
+        $this->assertFalse(StockImageMatcher::passesIngestionGuards('parents, father, mother', 'https://pixabay.com/photos/parents-father-mother-pooping-7633294/', '', ['personalfinance']));
+        $this->assertFalse(StockImageMatcher::passesIngestionGuards('google, marketing', 'https://pixabay.com/photos/google-grants-google-adwords-4297725/', '', ['science']));
+        $this->assertFalse(StockImageMatcher::passesIngestionGuards('bill, gates, statue', 'https://pixabay.com/photos/boston-bill-gates-wise-saying-680404/', '', ['itpro']));
+
+        $this->assertTrue(StockImageMatcher::violatesCrossDomainGuard('kimono, geisha, dancer, lantern', ['retirement', 'ira']));
+        $this->assertTrue(StockImageMatcher::violatesCrossDomainGuard('lego, minifigure, toy, figurine', ['smallbiz', 'business']));
+        $this->assertTrue(StockImageMatcher::violatesCrossDomainGuard('milling-machine, industrial, power-pole, pylon', ['ai', 'software']));
+        $this->assertTrue(StockImageMatcher::violatesCrossDomainGuard('cherry-blossoms, pink, spring', ['remodeling', 'cabinet', 'wood']));
+        $this->assertTrue(StockImageMatcher::violatesCrossDomainGuard('bottles, alcohol, liquor, glass', ['photography', 'camera']));
+        $this->assertTrue(StockImageMatcher::violatesCrossDomainGuard('girlfriends, friendship, hug, trust', ['realestate', 'construction']));
+        $this->assertTrue(StockImageMatcher::violatesCrossDomainGuard('cockpit, pilot, motorcycle, floppy-disk', ['itpro', 'software']));
+        $this->assertFalse(StockImageMatcher::violatesCrossDomainGuard('glacier, snow, mountain, river, wildlife', ['climate', 'environment', 'ecology', 'conservation']));
+
+        // 4. 上沉的条件垂类词过滤
+        $this->assertSame(['kitchen', 'cabinet'], StockImageMatcher::filterConditionalDomainTokens(['kitchen', 'dining', 'treatment', 'cabinet'], 'remodeling'));
+        $this->assertSame(['kitchen', 'treatment'], StockImageMatcher::filterConditionalDomainTokens(['kitchen', 'dining', 'treatment'], 'health'));
+    }
 }

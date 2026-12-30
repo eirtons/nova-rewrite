@@ -8,7 +8,7 @@ namespace Inova\NovaRewrite\Rules;
  */
 final class Wordlists
 {
-    public const RULES_VERSION = '1.3.0';
+    public const RULES_VERSION = '1.4.0';
 
     public const REFUSAL_MARKERS = [
         "i can't help",
@@ -70,7 +70,6 @@ final class Wordlists
         'useful next step is',
         'next step is to',
         'as a way to',
-        'but it does not',
         'the part most people overlook',
         "here's the thing:",
         'my read is',
@@ -104,13 +103,16 @@ final class Wordlists
     public const FIRST_PERSON = '/\b(we|our team|our editors|I)\s+(tested|reviewed|analyzed|drove|test-drove|measured|owned|spoke with|interviewed|visited|witnessed|spent a week)\b/i';
 
     /** 缺料元评论与二手报告元引用（阈值 = 1） */
-    public const MISSING_INFO_META = '/\b(?:the\s+reported\s+(?:details|facts|figures|information)\s+do(?:es)?\s+not|the\s+available\s+(?:information|data|details|facts|figures|report)\s+do(?:es)?\s+not|the\s+cited\s+(?:information|data|figures|report|source|study)|(?:the|this|that)\s+(?:available\s+|cited\s+|reported\s+)?(?:report|information|data|source)\s+(?:do(?:es)?\s+not|doesn\'t|describes|identifies(?:[^.!?]|\.\d){0,80}\bbut\s+do(?:es)?\s+not)|(?:they|it|these\s+(?:figures|details|numbers|results)|those\s+(?:figures|details|numbers|results))\s+do(?:es)?\s+not\s+(?:establish|isolate|quantify|prove|explain|specify|indicate|show)|do(?:es)?\s+not\s+establish)\b/i';
+    public const MISSING_INFO_META = '/\b(?:the\s+reported\s+(?:details|facts|figures|information)\s+do(?:es)?\s+not|the\s+available\s+(?:information|data|details|facts|figures|report)\s+do(?:es)?\s+not|the\s+cited\s+(?:information|data|figures|report|source|study)|(?:the|this|that)\s+(?:available\s+|cited\s+|reported\s+)?(?:report|information|data|source)\s+(?:do(?:es)?\s+not|doesn\'t|describes|identifies(?:[^.!?]|\.\d){0,80}\bbut\s+do(?:es)?\s+not)|(?:they|it|these\s+(?:figures|details|numbers|results)|those\s+(?:figures|details|numbers|results))\s+do(?:es)?\s+not\s+(?:establish|isolate|quantify|prove|explain|specify|indicate|show)|(?:the|this|that)\s+(?:program\s+description|project\s+description|video\s+description|interview|release|article|piece|page|description)\s+(?:does\s+not|doesn(?:\'|’)t|gives?\s+no|offers?\s+no|provides?\s+no)\s+(?:independent\s+)?(?:detail|describe|specify|mention|explain|establish|provide|give|offer|report|include|contain|disclose|identify|show|results|pricing|figures|accuracy|evidence)|not\s+established\s+by\s+the\s+(?:program\s+|project\s+)?description|through\s+the\s+options\s+described|do(?:es)?\s+not\s+establish)\b/i';
 
     /**
      * 元报道指代腔（阈值 = 1）：
-     * "the outlet" 必须强绑定报道动词，避免误杀 "wall outlet" / "attacking outlet"。
+     * "the outlet" / "the article" / "the piece" 必须强绑定元报道或转述建议动词，避免误杀 "wall outlet" / 法条 Article。
      */
-    public const META_OUTLET = '/\bthe\s+outlet\s+(?:reports?|notes?|says?|said|states?|adds?|describes?|claims?|writes?|wrote|does\s+not\s+(?:specify|confirm|say|report|provide|disclose|state|identify|establish|indicate|include|mention))\b|\bthe\s+publication\s+(?:reports?|notes?|says?|said|states?|adds?|describes?|claims?|writes?|wrote|does\s+not)\b/i';
+    public const META_OUTLET = '/\bthe\s+outlet\s+(?:reports?|notes?|says?|said|states?|adds?|describes?|claims?|writes?|wrote|does\s+not\s+(?:specify|confirm|say|report|provide|disclose|state|identify|establish|indicate|include|mention))\b|\bthe\s+publication\s+(?:reports?|notes?|says?|said|states?|adds?|describes?|claims?|writes?|wrote|does\s+not)\b|\b(?:the|this)\s+(?:article|piece)\s+(?:also\s+)?(?:advises?|recommends?|points?\s+to|proposes?\s+(?:comparing|using|a\b|to\b)|applies\s+the\s+same)\b/i';
+
+    /** 去第一人称后的拙劣替身 "the reviewer" 连用（单篇累计 >= 2 次触发，允许单次引用权威评测） */
+    public const REPEATED_REVIEWER = '/\b(?:in|for|to)\s+the\s+reviewer(?:(?:\'|’)s|\b)|\bthe\s+reviewer\s+(?:found|encountered|noted|heard|saw|tried|felt|used|preferred|can\s+encounter|says|estimates)\b/i';
 
     /**
      * 指令泄露检测：严禁匹配裸 "supplied" 或裸 "the input"。
@@ -128,8 +130,16 @@ final class Wordlists
         '\b(?:in|from|within|across)\s+the\s+source\b(?!\s+(?:code|files?|tree|repo|repository|directory|folder|control|branch|water|materials?|rock|plant|facility|region|country|signal|circuit|voltage|current))',
         '\bthe\s+source(?:\s+of\s+the\s+(?:project|story|article|report|piece|feature|post))?\s+(?:describes?|presents?|gives?|offers?|provides?|states?|notes?|says?|said|mentions?|identifies?|lists?|shows?|explains?|recommends?|suggests?|credits?|names?|reports?|adds?|includes?|contains?|does\s+not|doesn(?:\'|’)t)\b',
         '\b(?:the|this|that)\s+project\s+description\b',
+        '\bthe\s+source(?:\'|’)s\s+(?:argument|claim|point|premise|data|figures?|examples?|account|focus|position)\b',
+        '\b(?:the|this)\s+writer(?:\'|’)s\s+(?:organization|company|employer|team|firm|school|group)\b',
         '\b(?:the|this|that)\s+account\s+(?:does\s+not|doesn(?:\'|’)t)\s+(?:describe|specify|mention|state|indicate|confirm|say|report|explain|include|note|identify|detail|provide|give|offer|list|disclose)\b',
+        '\b(?:her|his|their)\s+account\s+(?:does\s+not|doesn(?:\'|’)t|gives?\s+no|offers?\s+no)\s+(?:detail|specify|mention|state|indicate|confirm|say|report|explain|include|note|identify|describe|provide|disclose)\b',
+        '\b(?:in|from|cited\s+in|before)\s+the\s+account\s+of\s+(?:its|the)\s+(?:launch|impact|incident|trip|event|project|rollout|study|visit)\b',
+        '\bcited\s+in\s+the\s+account\b',
+        '\b(?:in|from)\s+(?:its|the|this)\s+(?:launch|program)\s+account\b',
         '\b(?:the|this|that)\s+account\s+(?:gives?\s+no|offers?\s+no|provides?\s+no|omits?|leaves?\s+out)\b',
+        '\b(?:before-and-after\s+video|visible\s+(?:after|before)\s+frame|finished\s+frame)\b',
+        '\bthe\s+video\s+description\s+(?:identifies|documents|notes|describes|gives|does\s+not|doesn(?:\'|’)t)\b',
         '\b(?:a|the)\s+caption\s+(?:describing|noting|showing|counting|identifying|explaining)\b',
         '\bthe\s+guidance\s+(?:recommends?|suggests?|notes?|says?|states?|describes?|calls\s+for|advises?)\b',
         '\b(?:described|named|featured|outlined|detailed|listed|discussed|presented)\s+here\b',
@@ -164,7 +174,10 @@ final class Wordlists
     public const NEGATIVE_H2 = '/,\s*not\s+\w|\b(?:is|are)\s+not\s+(?:a|an|the)?\s*\w|\b(?:without|no|unconfirmed)\b|\bnot\s+just\b/i';
 
     /** 机械读者套路收尾框（供写稿/修订软门禁调用，绝不挂落库硬门禁） */
-    public const FORMULAIC_CLOSER = '/^For\s+(?:[a-z]+\s+)?(?:fans|supporters|clubs|managers|coaches|readers|followers|players|teams|buyers|drivers|owners|homeowners|investors|users|consumers|businesses|operators)\b/i';
+    public const FORMULAIC_CLOSER = '/(?:^For\s+(?:[A-Za-z0-9-]+\s+){0,1}(?:fans|supporters|clubs|managers|coaches|readers|followers|players|teams|buyers|drivers|owners|homeowners|investors|users|consumers|businesses|operators)\b|(?:^|[.!?]\s+)For\s+(?:[A-Za-z0-9-]+\s+){1,5}(?:customers|teams|users|buyers|owners|readers|shippers|MSPs|retirees|investors|operators|families|providers|travelers),\s+the\s+(?:key|main|near-term|practical|central|deciding|immediate)\s+(?:consideration|checkpoint|question|distinction|issue|detail|point|takeaway|step)\s+(?:is|remains|concerns?)\b|\b(?:will\s+determine\s+(?:how|whether)|will\s+depend\s+on\s+whether)\b)/i';
+
+    /** 段首机械复述体（软门禁：单篇独立段落首命中 >= 2 次触发） */
+    public const AI_RECAP_OPENERS = '/^(?:That|Those|These)\s+(?:approach|shift|change|choice|choices|distinction|setup|mix|combination|structure|model|design|effort|comparison|features|results|options|findings)\s+(?:also\s+)?(?:gives?|leaves?|makes?|lets?|means?|shows?|points?|puts?|keeps?|fits?|changes?|brings?|could\s+(?:add|make|help)|may\s+(?:be|make|help)|is\s+(?:aimed|designed|part)|are\s+(?:part|designed))\b/i';
 
     /** 克制版报道动词：避开裸 report/state/note，防 solid-state / United States 误杀 */
     public const ATTRIBUTION_VERBS = '/\b(?:reports|reported|says|said|stated|notes|noted|according to)\b/i';
@@ -179,16 +192,16 @@ final class Wordlists
     ];
 
     /** 标题句末凑字数公文空洞尾缀（限定标题尾部防正文误报） */
-    public const TITLE_BLAND_SUFFIXES = '/\b(in\s+focus|in\s+the\s+spotlight|under\s+scrutiny|under\s+pressure|to\s+the\s+test|at\s+the\s+center)\s*[.!?]?$/i';
+    public const TITLE_BLAND_SUFFIXES = '/\b(in\s+focus|in\s+the\s+spotlight|under\s+scrutiny|under\s+pressure|under\s+review|to\s+the\s+test|at\s+the\s+center)\s*[.!?]?$/i';
 
     /** 标题温吞公文表达（供多候选吸引力评分器降权） */
-    public const TITLE_WEAK_PHRASES = '/\b(?:puts?\b.{1,45}\bin\s+focus|puts?\b.{1,45}\bat\s+the\s+center|sets?\s+out\b|sets?\s+(?:rules|steps|notice\s+rules|a\s+plan|guidelines|standards)\b|outlines?\b|highlights?\b|addresses?\b|examines?\b|explores?\b|tracks?\s+different\b)\b/i';
+    public const TITLE_WEAK_PHRASES = '/\b(?:puts?\b.{1,45}\bin\s+focus|puts?\b.{1,45}\bat\s+the\s+center|puts?\b.{1,45}\bunder\s+review|plans?\s+to\s+keep\b|faces?\s+a\b.{1,30}\btest\b|sets?\s+out\b|sets?\s+(?:rules|steps|notice\s+rules|a\s+plan|guidelines|standards)\b|outlines?\b|highlights?\b|addresses?\b|examines?\b|explores?\b|tracks?\s+different\b)\b/i';
 
     /** 指南类祈使动词模具开头（防全站 Choose a / Plan a 刷屏） */
     public const TITLE_IMPERATIVE_OPENER = '/^(?:choose|plan|pick|select|match|build|arrange|style|treat)\s+(?:a|an|the|your)\b/i';
 
-    /** 机械是非问句开头（允许适度比例，超阈值动态规避） */
-    public const TITLE_YESNO_OPENER = '/^(?:is|are|does|do|can|should)\s+(?:the|a|an|your|this)\b/i';
+    /** 机械是非/选择疑问句开头（覆盖 Can <专名> / Could / Will / Would / Which ...?，允许适度比例，超阈值动态规避） */
+    public const TITLE_YESNO_OPENER = '/^(?:(?:is|are|was|were|does|do|did|can|could|will|would|should)\s+(?:the|a|an|your|this|these|those|it|they|you|we|he|she)\b|(?:is|are|was|were|does|do|did|can|could|will|would|should|which)\b[^?]{4,}\?$)/i';
 
     /** 通用模型拒答识别（忽略 HTML 标签、弯直撇号与多余空白） */
     public static function isRefusalText(string $text): bool

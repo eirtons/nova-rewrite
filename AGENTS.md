@@ -25,5 +25,5 @@
 
 5. **联调、提交与验收**
    - 本地联调站：`~/novacode/nova-package-demo`（`compose.yaml` bind mount 到容器 `vendor/inova/nova-rewrite`，改包源码容器内实时生效）；测试前跑 `vendor/bin/phpunit` 全绿，不放宽断言。
-   - 3 档响应式 WebP（`1280/768/480`）在各业务站本地队列处理，不搬运大图到中心服务；图库保持 `Pixabay + 免 Key Commons` 精简方案，暂不自建独立图片网关。
+   - 3 档响应式 WebP（`800/560/320`）在各业务站本地队列处理，不搬运大图到中心服务；图库保持 `Pixabay + 免 Key Commons` 精简方案，暂不自建独立图片网关。
    - 默认分支 `master`，提交信息用中文且禁 AI 署名；未经明确指令不擅自打 tag 或 push。

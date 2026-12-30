@@ -39,12 +39,15 @@ class PublishGate
         $issues = [];
 
         if ($rules->isEnabled('ai_cliche')) {
-            if (preg_match($rules->aiClichePattern(), $allText, $match)) {
-                $issues[] = $this->issue(
-                    'ai_cliche',
-                    "Remove AI cliché or hedging phrasing (\"{$match[0]}\") and replace with direct factual reporting.",
-                    $this->matchContext($body, $match[0])
-                );
+            $aiHits = $this->collectPatternIssues(
+                $rules->aiClichePattern(),
+                $allText,
+                $body,
+                'ai_cliche',
+                static fn (string $m): string => "Remove AI cliché or hedging phrasing (\"{$m}\") and replace with direct factual reporting."
+            );
+            if ($aiHits !== []) {
+                array_push($issues, ...$aiHits);
             } elseif (($classicHits = $this->countClassicFillers($allText)) !== []) {
                 $sample = implode('", "', array_slice(array_keys($classicHits), 0, 5));
                 $firstKey = (string) array_key_first($classicHits);
@@ -56,38 +59,83 @@ class PublishGate
             }
         }
 
-        if ($rules->isEnabled('placeholder') && preg_match($rules->placeholderPattern(), $allText, $match)) {
-            $issues[] = $this->issue('placeholder', "Remove placeholder or null-value artifact (\"{$match[0]}\").", $this->matchContext($body, $match[0]));
+        if ($rules->isEnabled('placeholder')) {
+            array_push($issues, ...$this->collectPatternIssues(
+                $rules->placeholderPattern(),
+                $allText,
+                $body,
+                'placeholder',
+                static fn (string $m): string => "Remove placeholder or null-value artifact (\"{$m}\")."
+            ));
         }
 
-        if ($rules->isEnabled('foreign_script') && preg_match(Wordlists::FOREIGN_SCRIPT, $allText, $match)) {
-            $issues[] = $this->issue('foreign_script', "Replace non-Latin text (\"{$match[0]}\") with accurate English wording.", $this->matchContext($body, $match[0]));
+        if ($rules->isEnabled('foreign_script')) {
+            array_push($issues, ...$this->collectPatternIssues(
+                Wordlists::FOREIGN_SCRIPT,
+                $allText,
+                $body,
+                'foreign_script',
+                static fn (string $m): string => "Replace non-Latin text (\"{$m}\") with accurate English wording."
+            ));
         }
 
         $unquotedBody = TextTools::stripQuotedSpans($allText);
-        if ($rules->isEnabled('first_person') && preg_match($rules->firstPersonPattern(), $unquotedBody, $match)) {
-            $issues[] = $this->issue('first_person', "Remove first-person reporting claim (\"{$match[0]}\"); attribute to the named source instead.", $this->matchContext($body, $match[0]));
+        if ($rules->isEnabled('first_person')) {
+            array_push($issues, ...$this->collectPatternIssues(
+                $rules->firstPersonPattern(),
+                $unquotedBody,
+                $body,
+                'first_person',
+                static fn (string $m): string => "Remove first-person reporting claim (\"{$m}\"); attribute to the named source instead."
+            ));
         }
 
-        if ($rules->isEnabled('missing_info_meta') && preg_match(Wordlists::MISSING_INFO_META, $allText, $match)) {
-            $issues[] = $this->issue('missing_info_meta', "Remove meta-commentary on missing source details (\"{$match[0]}\"); omit absent details cleanly and state only the verified scope.", $this->matchContext($body, $match[0]));
+        if ($rules->isEnabled('missing_info_meta')) {
+            array_push($issues, ...$this->collectPatternIssues(
+                Wordlists::MISSING_INFO_META,
+                $allText,
+                $body,
+                'missing_info_meta',
+                static fn (string $m): string => "Remove meta-commentary on missing source details (\"{$m}\"); omit absent details cleanly and state only the verified scope."
+            ));
         }
 
-        if ($rules->isEnabled('meta_outlet') && preg_match($rules->metaOutletPattern(), $allText, $match)) {
-            $issues[] = $this->issue('meta_outlet', "Replace abstract source references (\"{$match[0]}\") with the specific named club, agency, or publication.", $this->matchContext($body, $match[0]));
+        if ($rules->isEnabled('meta_outlet')) {
+            array_push($issues, ...$this->collectPatternIssues(
+                $rules->metaOutletPattern(),
+                $allText,
+                $body,
+                'meta_outlet',
+                static fn (string $m): string => "Replace abstract source references (\"{$m}\") with the specific named club, agency, or publication."
+            ));
+            if (preg_match_all(Wordlists::REPEATED_REVIEWER, $allText) >= 2) {
+                array_push($issues, ...$this->collectPatternIssues(
+                    Wordlists::REPEATED_REVIEWER,
+                    $allText,
+                    $body,
+                    'meta_outlet',
+                    static fn (string $m): string => "Avoid repeating \"{$m}\"; name the testing publication once or describe the tested behavior directly."
+                ));
+            }
         }
 
-        if ($rules->isEnabled('vague_attribution') && preg_match($rules->vagueAttributionPattern(), $allText, $match)) {
-            $issues[] = $this->issue('vague_attribution', "Replace vague anonymous attribution (\"{$match[0]}\") with a specific named source or omit the claim.", $this->matchContext($body, $match[0]));
+        if ($rules->isEnabled('vague_attribution')) {
+            array_push($issues, ...$this->collectPatternIssues(
+                $rules->vagueAttributionPattern(),
+                $allText,
+                $body,
+                'vague_attribution',
+                static fn (string $m): string => "Replace vague anonymous attribution (\"{$m}\") with a specific named source or omit the claim."
+            ));
         }
 
         $paragraphs = TextTools::paragraphs($body);
         if ($paragraphs !== []) {
             $opening = $paragraphs[0];
             if ($rules->isEnabled('opening_preamble') && preg_match(Wordlists::BOILERPLATE_OPENING_PREAMBLE, $opening, $match)) {
-                $issues[] = $this->issue('opening_preamble', "Open directly with the concrete development instead of a generic preamble (\"{$match[0]}\").");
+                $issues[] = $this->issue('opening_preamble', "Open directly with the concrete development instead of a generic preamble (\"{$match[0]}\").", $this->matchContext($body, $match[0]));
             } elseif ($rules->isEnabled('opening_contrast') && preg_match(Wordlists::BOILERPLATE_OPENING_CONTRAST, $opening, $match)) {
-                $issues[] = $this->issue('opening_contrast', "Rewrite the opening paragraph without formulaic contrast phrasing (\"{$match[0]}\"); state the concrete fact directly.");
+                $issues[] = $this->issue('opening_contrast', "Rewrite the opening paragraph without formulaic contrast phrasing (\"{$match[0]}\"); state the concrete fact directly.", $this->matchContext($body, $match[0]));
             }
         }
 
@@ -187,12 +235,14 @@ class PublishGate
         }
 
         // 指令泄露 / 违禁词 / 文风
-        if ($rules->isEnabled('prompt_leak') && preg_match($rules->promptLeakPattern(), $allText, $leakMatch)) {
-            $issues[] = $this->issue(
+        if ($rules->isEnabled('prompt_leak')) {
+            array_push($issues, ...$this->collectPatternIssues(
+                $rules->promptLeakPattern(),
+                $allText,
+                $body,
                 'prompt_leak',
-                "Remove boilerplate/forbidden phrasing (\"{$leakMatch[0]}\"), invented interviews, links, and placeholders.",
-                $this->matchContext($body, $leakMatch[0])
-            );
+                static fn (string $m): string => "Remove boilerplate/forbidden phrasing (\"{$m}\"), invented interviews, links, and placeholders."
+            ));
         }
 
         if ($rules->isEnabled('avoid_term')) {
@@ -344,6 +394,7 @@ class PublishGate
         $how = 0;
         $why = 0;
         $yesno = 0;
+        $questionMark = 0;
         $imperative = 0;
         $verbCounts = [];
 
@@ -363,6 +414,9 @@ class PublishGate
             if (preg_match(Wordlists::TITLE_YESNO_OPENER, $t)) {
                 $yesno++;
             }
+            if (str_ends_with($t, '?')) {
+                $questionMark++;
+            }
             if (preg_match(Wordlists::TITLE_IMPERATIVE_OPENER, $t)) {
                 $imperative++;
             }
@@ -374,22 +428,25 @@ class PublishGate
         }
 
         $patterns = [];
-        if ($colon >= 4 && ($colon / $total) > 0.25) {
+        if ($colon >= 3 && ($colon / $total) >= 0.15) {
             $patterns[] = 'colon';
         }
-        if ($semicolon >= 3 && ($semicolon / $total) > 0.15) {
+        if ($semicolon >= 3 && ($semicolon / $total) >= 0.15) {
             $patterns[] = 'semicolon';
         }
-        if ($how >= 3 && ($how / $total) > 0.20) {
+        if ($how >= 3 && ($how / $total) >= 0.15) {
             $patterns[] = 'how_opener';
         }
-        if ($why >= 3 && ($why / $total) > 0.20) {
+        if ($why >= 3 && ($why / $total) >= 0.15) {
             $patterns[] = 'why_opener';
         }
-        if ($yesno >= 4 && ($yesno / $total) > 0.22) {
+        if ($yesno >= 3 && ($yesno / $total) > 0.15) {
             $patterns[] = 'yesno_opener';
         }
-        if ($imperative >= 3 && ($imperative / $total) > 0.18) {
+        if ($questionMark >= 3 && ($questionMark / $total) > 0.15) {
+            $patterns[] = 'question_mark';
+        }
+        if ($imperative >= 3 && ($imperative / $total) >= 0.15) {
             $patterns[] = 'imperative_opener';
         }
         foreach ($verbCounts as $verb => $count) {
@@ -420,6 +477,9 @@ class PublishGate
             }
             if ($pattern === 'yesno_opener' && preg_match(Wordlists::TITLE_YESNO_OPENER, $t)) {
                 return 'yesno_opener';
+            }
+            if ($pattern === 'question_mark' && str_ends_with($t, '?')) {
+                return 'question_mark';
             }
             if ($pattern === 'imperative_opener' && preg_match(Wordlists::TITLE_IMPERATIVE_OPENER, $t)) {
                 return 'imperative_opener';
@@ -596,18 +656,26 @@ class PublishGate
             $score -= 40.0;
         }
 
-        // 1. 具体已核实数字与硬核单位加分；把具体数字洗成模糊形容词扣分
+        // 1. 具体已核实数字与硬核单位加分；丢失原题非年份关键数字或洗成模糊形容词重扣分
         $hasDigit = preg_match('/\d/', $t) === 1;
+        $srcHasKeyNumber = $sourceTitle !== '' && preg_match('/(?<!\d)(?!20[23]\d\b)\d+(?:[.,]\d+)?/', $sourceTitle) === 1;
         if ($hasDigit) {
             $score += 14.0;
             if (preg_match('/(?:[$£€]\s?\d|\d\s?%|\b\d+(?:\.\d+)?\s*(?:million|billion|trillion|miles?|km|kWh|kW|mph|days?|hours?|months?|years?|ft|inches|in|lbs|bp|points?)\b)/i', $t) === 1) {
                 $score += 5.0;
             }
-            if ($sourceTitle !== '' && preg_match('/\d/', $sourceTitle) === 1) {
-                $score += 5.0;
+            if ($srcHasKeyNumber) {
+                $score += 6.0;
+            } elseif ($sourceTitle !== '' && preg_match('/\d/', $sourceTitle) === 1) {
+                $score += 3.0;
             }
-        } elseif (preg_match('/\b(?:low-cost|affordable|budget-friendly|major|significant|substantial|various|multiple|several)\b/i', $t) === 1) {
-            $score -= 6.0;
+        } else {
+            if ($srcHasKeyNumber) {
+                $score -= 15.0;
+            }
+            if (preg_match('/\b(?:low-cost|affordable|budget-friendly|major|significant|substantial|various|multiple|several)\b/i', $t) === 1) {
+                $score -= 6.0;
+            }
         }
 
         // 2. 反差连接词与强动作动词加分，温吞公文腔与法规代号起手降权
@@ -765,7 +833,7 @@ class PublishGate
             'ai_cliche', 'missing_info_meta', 'meta_outlet', 'vague_attribution',
             'opening_preamble', 'opening_contrast', 'template_h2', 'stock_h2_prefix',
             'negative_h2', 'attribution_density', 'prompt_leak', 'formulaic_closer',
-            'bland_title_suffix', 'title_pattern',
+            'bland_title_suffix', 'title_pattern', 'ai_recap_opener', 'monotone_rhythm',
         ];
 
         foreach ($result->issues as $issue) {
@@ -804,6 +872,62 @@ class PublishGate
 
         if ($hits >= $minRecentHits) {
             return 'Replace the stock "For readers/fans/buyers/…" closing paragraph with a concrete verified milestone, condition, or detail from evidence.';
+        }
+
+        return null;
+    }
+
+    /**
+     * 软门禁：段首 `That/Those/These [抽象名词]` 机械复述体检测（单篇命中 >= $minHits 次触发）。
+     * 重要：仅在写稿/修订闭环调用，严禁挂在终局落库硬门禁。
+     */
+    public static function aiRecapOpenerIssue(string $body, int $minHits = 2): ?string
+    {
+        $hits = 0;
+        foreach (TextTools::paragraphs($body) as $paragraph) {
+            if (preg_match(Wordlists::AI_RECAP_OPENERS, trim($paragraph)) === 1) {
+                $hits++;
+                if ($hits >= $minHits) {
+                    return 'Vary paragraph openings instead of repeating "That/Those/These [noun]..." summary recaps across sections.';
+                }
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * 软门禁：段长机械节拍器检测（段落数 >= $minParagraphs 且词数变异系数 CV < $minCv 时触发）。
+     * 重要：仅在写稿/修订闭环调用，严禁挂在终局落库硬门禁。
+     */
+    public static function monotoneRhythmIssue(string $body, float $minCv = 0.20, int $minParagraphs = 6): ?string
+    {
+        $paragraphs = TextTools::paragraphs(TextTools::narrativeHtml($body));
+        if (count($paragraphs) < $minParagraphs) {
+            return null;
+        }
+
+        $lengths = [];
+        foreach ($paragraphs as $p) {
+            $lengths[] = (float) TextTools::wordCount($p);
+        }
+        $n = count($lengths);
+        $mean = array_sum($lengths) / $n;
+        if ($mean <= 0.0) {
+            return null;
+        }
+
+        $variance = 0.0;
+        foreach ($lengths as $len) {
+            $variance += ($len - $mean) ** 2;
+        }
+        $cv = sqrt($variance / $n) / $mean;
+
+        if ($cv < $minCv) {
+            return sprintf(
+                'Break uniform paragraph pacing (CV=%.2f): add 1-2 crisp 12-25 word beats and merge one 70-100 word analytical paragraph.',
+                $cv
+            );
         }
 
         return null;
@@ -913,6 +1037,76 @@ class PublishGate
         }
 
         return $total >= 3 ? $hits : [];
+    }
+
+    /**
+     * 对同一规则最多收集 $maxPerRule 条不同句子上下文的违规项，避免局部修补清完第 1 处后撞第 2 处回退全文重写。
+     *
+     * @param  callable(string): string  $messageFn
+     * @return list<array<string, mixed>>
+     */
+    private function collectPatternIssues(
+        string $pattern,
+        string $searchText,
+        string $body,
+        string $rule,
+        callable $messageFn,
+        int $maxPerRule = 3,
+    ): array {
+        if (! preg_match_all($pattern, $searchText, $matches) || empty($matches[0])) {
+            return [];
+        }
+
+        $issues = [];
+        $seenSentences = [];
+        $sentences = $body !== '' ? TextTools::sentences($body) : [];
+        $paragraphs = $body !== '' ? TextTools::paragraphs($body) : [];
+
+        // 优先从正文按句子/段落扫描独立命中句，确保同篇多处同一短语也能逐句定位
+        foreach ($sentences as $sentence) {
+            if (preg_match($pattern, $sentence, $m) === 1) {
+                $key = mb_strtolower($sentence);
+                if (! isset($seenSentences[$key])) {
+                    $seenSentences[$key] = true;
+                    $issues[] = $this->issue($rule, $messageFn($m[0]), ['matched' => $m[0], 'sentence' => $sentence]);
+                    if (count($issues) >= $maxPerRule) {
+                        return $issues;
+                    }
+                }
+            }
+        }
+
+        if ($issues === [] && $paragraphs !== []) {
+            foreach ($paragraphs as $paragraph) {
+                if (preg_match($pattern, $paragraph, $m) === 1) {
+                    $key = mb_strtolower($paragraph);
+                    if (! isset($seenSentences[$key])) {
+                        $seenSentences[$key] = true;
+                        $issues[] = $this->issue($rule, $messageFn($m[0]), ['matched' => $m[0], 'sentence' => $paragraph]);
+                        if (count($issues) >= $maxPerRule) {
+                            return $issues;
+                        }
+                    }
+                }
+            }
+        }
+
+        if ($issues === []) {
+            $seenMatched = [];
+            foreach ($matches[0] as $raw) {
+                $key = mb_strtolower((string) $raw);
+                if (isset($seenMatched[$key])) {
+                    continue;
+                }
+                $seenMatched[$key] = true;
+                $issues[] = $this->issue($rule, $messageFn((string) $raw), $this->matchContext($body, (string) $raw));
+                if (count($issues) >= $maxPerRule) {
+                    break;
+                }
+            }
+        }
+
+        return $issues;
     }
 
     /**

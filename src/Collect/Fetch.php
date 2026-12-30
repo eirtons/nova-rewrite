@@ -113,26 +113,7 @@ class Fetch
             $handles = [];
 
             foreach ($batch as $url) {
-                $ch = curl_init();
-                $curlOpts = [
-                    CURLOPT_URL => $url,
-                    CURLOPT_RETURNTRANSFER => true,
-                    CURLOPT_FOLLOWLOCATION => $maxRedirects > 0,
-                    CURLOPT_MAXREDIRS => $maxRedirects,
-                    CURLOPT_PROTOCOLS => CURLPROTO_HTTP | CURLPROTO_HTTPS,
-                    CURLOPT_REDIR_PROTOCOLS => CURLPROTO_HTTP | CURLPROTO_HTTPS,
-                    CURLOPT_TIMEOUT => $timeout,
-                    CURLOPT_CONNECTTIMEOUT => $connectTimeout,
-                    CURLOPT_USERAGENT => $userAgent,
-                    CURLOPT_HTTPHEADER => $headers,
-                    CURLOPT_ENCODING => '',
-                    CURLOPT_NOPROGRESS => false,
-                    CURLOPT_PROGRESSFUNCTION => static fn ($res, int $dlTotal, int $dlNow): int => ($dlNow > $maxBytes || $dlTotal > $maxBytes) ? 1 : 0,
-                ];
-                if ($proxy !== '') {
-                    $curlOpts[CURLOPT_PROXY] = $proxy;
-                }
-                curl_setopt_array($ch, $curlOpts);
+                $ch = self::buildCurlHandle($url, $timeout, $connectTimeout, $maxBytes, $maxRedirects, $userAgent, $headers, $proxy);
                 curl_multi_add_handle($mh, $ch);
                 $handles[$url] = $ch;
             }
@@ -172,6 +153,140 @@ class Fetch
         }
 
         return $results;
+    }
+
+    /**
+     * 通用单链接重试抓取（适用于 RSS feed 拉取与不可达状态判定），与 getBatch 共用 cURL 配置构建。
+     *
+     * @param  array{
+     *   max_retries?: int,
+     *   timeout?: int,
+     *   connect_timeout?: int,
+     *   max_bytes?: int,
+     *   max_redirects?: int,
+     *   user_agent?: ?string,
+     *   headers?: list<string>,
+     *   proxy?: string,
+     *   retry_sleep?: bool,
+     * }  $options
+     * @return array{ok: bool, status: int, body: string, error: string, unreachable: bool}
+     */
+    public static function getWithRetry(string $url, array $options = []): array
+    {
+        $maxRetries = max(1, (int) ($options['max_retries'] ?? 2));
+        $timeout = max(1, (int) ($options['timeout'] ?? 20));
+        $connectTimeout = max(1, (int) ($options['connect_timeout'] ?? 8));
+        $maxBytes = max(1024, (int) ($options['max_bytes'] ?? 8 * 1024 * 1024));
+        $maxRedirects = max(0, (int) ($options['max_redirects'] ?? 5));
+        $userAgent = trim((string) ($options['user_agent'] ?? '')) ?: self::userAgent();
+        $proxy = trim((string) ($options['proxy'] ?? ''));
+        $retrySleep = (bool) ($options['retry_sleep'] ?? ! app()->runningUnitTests());
+        $headers = $options['headers'] ?? [
+            'Accept: application/rss+xml, application/xml, text/xml, application/atom+xml, */*',
+            'Accept-Language: en-US,en;q=0.9',
+            'Accept-Encoding: gzip, deflate',
+            'Cache-Control: no-cache',
+        ];
+
+        $lastError = '';
+        $lastStatus = 0;
+
+        for ($attempt = 1; $attempt <= $maxRetries; $attempt++) {
+            if ($attempt > 1 && $retrySleep) {
+                sleep((int) pow(2, $attempt - 1));
+            }
+
+            $ch = self::buildCurlHandle($url, $timeout, $connectTimeout, $maxBytes, $maxRedirects, $userAgent, $headers, $proxy);
+            $response = curl_exec($ch);
+            $httpCode = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
+            $curlError = curl_error($ch);
+            $curlErrno = curl_errno($ch);
+            curl_close($ch);
+
+            if ($response !== false && $httpCode === 200) {
+                return [
+                    'ok' => true,
+                    'status' => 200,
+                    'body' => (string) $response,
+                    'error' => '',
+                    'unreachable' => false,
+                ];
+            }
+
+            $lastStatus = $httpCode;
+            if ($response === false) {
+                $lastError = "cURL error [{$curlErrno}]: {$curlError}";
+                if (in_array($curlErrno, [7, 28, 35, 52, 56], true) && $attempt < $maxRetries) {
+                    continue;
+                }
+
+                return [
+                    'ok' => false,
+                    'status' => 0,
+                    'body' => '',
+                    'error' => $lastError,
+                    'unreachable' => $curlErrno === 28,
+                ];
+            }
+
+            $lastError = "HTTP {$httpCode}";
+            if (($httpCode === 429 || $httpCode >= 500 || $httpCode === 403) && $attempt < $maxRetries) {
+                continue;
+            }
+
+            return [
+                'ok' => false,
+                'status' => $httpCode,
+                'body' => '',
+                'error' => $lastError,
+                'unreachable' => in_array($httpCode, [403, 404, 410], true),
+            ];
+        }
+
+        return [
+            'ok' => false,
+            'status' => $lastStatus,
+            'body' => '',
+            'error' => $lastError,
+            'unreachable' => false,
+        ];
+    }
+
+    /**
+     * @param  list<string>  $headers
+     */
+    private static function buildCurlHandle(
+        string $url,
+        int $timeout,
+        int $connectTimeout,
+        int $maxBytes,
+        int $maxRedirects,
+        string $userAgent,
+        array $headers,
+        string $proxy,
+    ): \CurlHandle {
+        $ch = curl_init();
+        $curlOpts = [
+            CURLOPT_URL => $url,
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_FOLLOWLOCATION => $maxRedirects > 0,
+            CURLOPT_MAXREDIRS => $maxRedirects,
+            CURLOPT_PROTOCOLS => CURLPROTO_HTTP | CURLPROTO_HTTPS,
+            CURLOPT_REDIR_PROTOCOLS => CURLPROTO_HTTP | CURLPROTO_HTTPS,
+            CURLOPT_TIMEOUT => $timeout,
+            CURLOPT_CONNECTTIMEOUT => $connectTimeout,
+            CURLOPT_USERAGENT => $userAgent,
+            CURLOPT_HTTPHEADER => $headers,
+            CURLOPT_ENCODING => '',
+            CURLOPT_NOPROGRESS => false,
+            CURLOPT_PROGRESSFUNCTION => static fn ($res, int $dlTotal, int $dlNow): int => ($dlNow > $maxBytes || $dlTotal > $maxBytes) ? 1 : 0,
+        ];
+        if ($proxy !== '') {
+            $curlOpts[CURLOPT_PROXY] = $proxy;
+        }
+        curl_setopt_array($ch, $curlOpts);
+
+        return $ch;
     }
 
     /** @param  list<string>  $domains */

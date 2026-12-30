@@ -14,9 +14,9 @@ namespace Inova\NovaRewrite\Collect;
  */
 final class StockImageMatcher
 {
-    public const EXCLUDE_SUBJECT = '/\b(ai[- ]generated|digital ?art|digitalartist|composite|photomontage|montage|collage|mockup|fantasy|abstract|neon|cgi|surreal|fractal|futuristic|cartoon|clipart|anime|illustration|vector|3d render|drawing|sketch|painting|watercolor|comic|pixel art|logo|icon|flag|diagram|chart|graph|screenshot|silhouette|wallpaper|backgrounds|watermark|infographic|template|banner|poster|flyer|frame|border|copy[- ]?space)\b/i';
+    public const EXCLUDE_SUBJECT = '/\b(ai[- ]generated|digital ?art|digitalartist|composite|photomontage|montage|collage|mockup|fantasy|abstract|neon|cgi|surreal|fractal|futuristic|cartoon|clipart|anime|illustration|vector|3d render|drawing|sketch|painting|watercolor|comic|pixel art|logo|icon|flag|diagram|chart|graph|screenshot|silhouette|wallpaper|backgrounds|watermark|infographic|template|banner|poster|flyer|frame|border|copy[- ]?space|pooping|poop|toilets?|urinals?|gout|adwords|google[- ]grants|wise[- ]saying|quotes?|inscriptions?)\b/i';
 
-    /** 在图库搜索中极易跑偏或无具象含义的泛词/停用词 */
+    /** 在图库搜索中极易跑偏或无具象含义的泛词/停用词（含 12 个英文月份全称与高歧义弱词） */
     public const STOP_AND_AMBIGUOUS_WORDS = [
         'us', 'and', 'or', 'the', 'of', 'for', 'in', 'on', 'to', 'a', 'an', 'with', 'from', 'into', 'every', 'your',
         'news', 'guide', 'guides', 'tip', 'tips', 'review', 'reviews', 'idea', 'ideas', 'basic', 'basics',
@@ -26,6 +26,47 @@ final class StockImageMatcher
         'solution', 'solutions', 'story', 'stories', 'project', 'projects', 'change', 'changes', 'issue', 'issues',
         'help', 'care', 'maintenance', 'activity', 'activities', 'life', 'world', 'daily', 'local', 'public',
         'give', 'gives', 'add', 'adds', 'make', 'makes', 'can', 'new', 'more', 'look', 'feel', 'room', 'way', 'ways',
+        // 12 个月份全称（防 March Madness 命中三八节咖啡杯等）
+        'january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december',
+        // 高歧义弱修饰词/多义词（防 traditional ira -> traditional 命中和服、small business -> small 命中乐高等）
+        'traditional', 'small', 'side', 'power', 'growth', 'textured', 'launch', 'move', 'switch', 'track',
+        'label', 'trust', 'threat', 'risk', 'policy', 'word', 'agent', 'copilot', 'data', 'hand',
+        'plate', 'cup', 'screen', 'machine', 'learning', 'deadline', 'deadlines',
+    ];
+
+    /**
+     * 仅在特定白名单垂类保留的条件性垂类词（避免跨领域误放行歪图，由宿主传入 domain 对照过滤）。
+     *
+     * @var array<string, list<string>>
+     */
+    public const CONDITIONAL_DOMAIN_TOKENS = [
+        'treatment' => ['health', 'beauty'],
+        'treatments' => ['health', 'beauty'],
+        'organizer' => ['aitools', 'bizapps', 'smallbiz', 'education', 'collegeprep'],
+        'organizers' => ['aitools', 'bizapps', 'smallbiz', 'education', 'collegeprep'],
+        'office' => ['smallbiz', 'bizapps', 'itpro', 'aitools', 'marketing', 'finance', 'personalfinance', 'insurance', 'architecture', 'realestate'],
+        'offices' => ['smallbiz', 'bizapps', 'itpro', 'aitools', 'marketing', 'finance', 'personalfinance', 'insurance', 'architecture', 'realestate'],
+        'dining' => ['food', 'grilling', 'baking', 'travel'],
+        'food' => ['food', 'grilling', 'baking', 'health', 'agriculture', 'travel', 'pets'],
+        'foods' => ['food', 'grilling', 'baking', 'health', 'agriculture', 'travel', 'pets'],
+        'coffee' => ['food', 'grilling', 'baking', 'travel'],
+        'spice' => ['food', 'grilling', 'baking'],
+        'spices' => ['food', 'grilling', 'baking'],
+        'baking' => ['food', 'grilling', 'baking'],
+        'vinegar' => ['food', 'grilling', 'baking'],
+        'soda' => ['food', 'grilling', 'baking'],
+        'display' => ['tech', 'gadgets', 'gaming', 'itpro', 'engineering', 'design', 'marketing', 'photography'],
+        'displays' => ['tech', 'gadgets', 'gaming', 'itpro', 'engineering', 'design', 'marketing', 'photography'],
+        'budget' => ['finance', 'personalfinance', 'retirement', 'creditrewards', 'insurance', 'smallbiz'],
+        'budgets' => ['finance', 'personalfinance', 'retirement', 'creditrewards', 'insurance', 'smallbiz'],
+        'saving' => ['finance', 'personalfinance', 'retirement', 'creditrewards', 'insurance', 'smallbiz'],
+        'savings' => ['finance', 'personalfinance', 'retirement', 'creditrewards', 'insurance', 'smallbiz'],
+        'tour' => ['travel', 'outdoors', 'realestate', 'architecture'],
+        'tours' => ['travel', 'outdoors', 'realestate', 'architecture'],
+        'art' => ['design', 'crafts', 'photography', 'entertainment', 'books', 'collectibles', 'architecture'],
+        'arts' => ['design', 'crafts', 'photography', 'entertainment', 'books', 'collectibles', 'architecture'],
+        'outdoor' => ['outdoors', 'gardening', 'homeexterior', 'travel', 'sports', 'photography'],
+        'outdoors' => ['outdoors', 'gardening', 'homeexterior', 'travel', 'sports', 'photography'],
     ];
 
     /** 仅用于标题相关性打分与主题词构造时忽略的弱形容词/颜色/动作泛词 */
@@ -45,7 +86,7 @@ final class StockImageMatcher
         'visual', 'visually', 'classic', 'common', 'popular', 'smart', 'luxurious', 'minimalist', 'contemporary', 'stately', 'frameless', 'slatted',
         'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten',
         'upper', 'lower', 'north', 'south', 'east', 'west', 'central', 'middle', 'start', 'head', 'shape', 'tone', 'line', 'gap', 'find', 'finds', 'double', 'doubles', 'anchor', 'anchors', 'hold', 'holds', 'become', 'becomes', 'fill', 'fills', 'share', 'shares', 'put', 'puts', 'set', 'sets', 'give', 'gives', 'take', 'takes', 'use', 'uses', 'guest', 'guests', 'rental', 'secondhand', 'reclaimed', 'salvaged', 'converted', 'conversion', 'extension', 'module', 'modules', 'piece', 'pieces', 'around', 'into', 'from', 'with', 'without', 'retired', 'studio', 'length', 'lengths',
-        'sage', 'eggplant', 'aubergine', 'milk', 'display', 'displays', 'advice', 'week', 'weeks', 'connect', 'connects', 'connected',
+        'display', 'displays', 'advice', 'week', 'weeks', 'connect', 'connects', 'connected',
         'pick', 'picks', 'choice', 'choices', 'block', 'blocks', 'where', 'when', 'what', 'why', 'which', 'while', 'month', 'months',
         'day', 'days', 'today', 'pair', 'pairs', 'paired', 'question', 'questions', 'answer', 'answers', 'mistake', 'mistakes',
         'reason', 'reasons', 'rule', 'rules', 'option', 'options', 'step', 'steps', 'factor', 'factors', 'benefit', 'benefits',
@@ -72,7 +113,6 @@ final class StockImageMatcher
         'gravel' => ['stone', 'pathway'],
         'spackle' => ['plaster', 'drywall'],
         'pantry' => ['shelf', 'kitchen'],
-        'range' => ['stove', 'oven'],
         'trim' => ['molding', 'window'],
         'plank' => ['wood', 'timber'],
         'planks' => ['wood', 'timber'],
@@ -108,28 +148,52 @@ final class StockImageMatcher
             'allow_if_domain_has' => ['finance', 'money', 'invest', 'investing', 'investment', 'bank', 'banking', 'tax', 'retirement', 'mortgage', 'economy', 'crypto', 'wealth', 'budget', 'insurance'],
         ],
         [
-            'pattern' => '/\b(angle[- ]grinder|metalwork|welding|welder|foundry|factory[- ]floor|industrial[- ]machine|excavator|bulldozer)\b/i',
+            'pattern' => '/\b(angle[- ]grinder|metalwork|welding|welder|foundry|factory[- ]floor|industrial[- ]machine|excavator|bulldozer|milling[- ]machine|lathe|cnc|drill[- ]press|steam[- ]engine|washing[- ]machine|power[- ]pole|transmission[- ]tower|high[- ]voltage|pylon|electrical[- ]cabinet|wires)\b/i',
             'allow_if_domain_has' => ['industrial', 'manufacturing', 'construction', 'machinery', 'metalwork', 'engineering', 'automotive'],
         ],
         [
             'pattern' => '/\b(sunglasses|eyewear|chess|chessboard|cassette|magnetic[- ]tape|vhs|vinyl[- ]record|beach|seashore|ocean[- ]wave|snow|snowflake|snowman|glacier)\b/i',
-            'allow_if_domain_has' => ['travel', 'beach', 'fashion', 'eyewear', 'music', 'audio', 'game', 'gaming', 'chess', 'sports', 'winter', 'ski', 'weather', 'nature'],
+            'allow_if_domain_has' => ['travel', 'beach', 'fashion', 'eyewear', 'music', 'audio', 'game', 'gaming', 'chess', 'sports', 'winter', 'ski', 'weather', 'nature', 'climate', 'environment', 'ecology', 'conservation'],
         ],
         [
             'pattern' => '/\b(bird|birds|wildlife|plover|duck|eagle|seagull|pigeon|owl|deer|fox|squirrel|teleconverter|focal[- ]length|camera[- ]lens|dslr|tram|streetcar|light[- ]rail|locomotive|train[- ]station|windmill|road[- ]sign|traffic[- ]sign|one[- ]way[- ]sign)\b/i',
-            'allow_if_domain_has' => ['pets', 'animal', 'wildlife', 'nature', 'bird', 'photography', 'camera', 'travel', 'transport', 'rail', 'train', 'outdoors'],
+            'allow_if_domain_has' => ['pets', 'animal', 'wildlife', 'nature', 'bird', 'photography', 'camera', 'travel', 'transport', 'rail', 'train', 'outdoors', 'climate', 'environment', 'ecology', 'conservation'],
         ],
         [
-            'pattern' => '/\b(portrait|headshot|selfie|full[- ]length|elderly|elderly[- ]woman|elderly[- ]man|senior|woman|man|girl|boy|child|children|couple|dancing|fashion[- ]model|photo[- ]studio)\b/i',
-            'allow_if_domain_has' => ['parenting', 'family', 'retirement', 'health', 'fitness', 'beauty', 'fashion', 'wedding', 'sports', 'lifestyle', 'people', 'dating'],
+            'pattern' => '/\b(portrait|headshot|selfie|full[- ]length|elderly|elderly[- ]woman|elderly[- ]man|senior|woman|man|girl|boy|child|children|couple|dancing|fashion[- ]model|photo[- ]studio|baby|babies|toddler|toddlers|infant|infants|newborn|newborns|girlfriends|friendship|hug|hugging|valentine|valentines|romance|romantic)\b/i',
+            'allow_if_domain_has' => ['parenting', 'family', 'retirement', 'health', 'fitness', 'beauty', 'fashion', 'wedding', 'sports', 'lifestyle', 'people', 'dating', 'baby', 'kids'],
         ],
         [
             'pattern' => '/\b(forest|stream|river|waterfall|mountain|canyon|desert|autumn|sunset|sunrise|cliff|boulder|wilderness|dactylifera)\b/i',
-            'allow_if_domain_has' => ['outdoors', 'travel', 'nature', 'camping', 'hiking', 'weather', 'photography', 'landscape', 'adventure'],
+            'allow_if_domain_has' => ['outdoors', 'travel', 'nature', 'camping', 'hiking', 'weather', 'photography', 'landscape', 'adventure', 'climate', 'environment', 'ecology', 'conservation'],
         ],
         [
-            'pattern' => '/\b(spices?|seasonings?|paprika|turmeric|cinnamon|cumin|curry[- ]powder|chili[- ]powder|flour|dough|butter|bake|baking|bakery|pastry|pastries|cupcakes?|candies|candy|sweets|confections?|lollipops?|cookies?|biscuits?|glass[- ]of[- ]milk|cup[- ]of[- ]milk|milk[- ]bottle|milk[- ]pitcher|milk[- ]cookies|dairy|wine[- ]barrel|wooden[- ]barrel|oak[- ]barrel|beer[- ]barrel|whiskey[- ]barrel|barrel(?!\s+(?:chair|chairs|armchair|vault|ceiling)))\b/i',
-            'allow_if_domain_has' => ['food', 'baking', 'grilling', 'cooking', 'recipe', 'culinary', 'agriculture', 'health', 'restaurant', 'dining', 'travel'],
+            'pattern' => '/\b(spices?|seasonings?|paprika|turmeric|cinnamon|cumin|curry[- ]powder|chili[- ]powder|flour|dough|butter|bake|baking|bakery|pastry|pastries|cupcakes?|candies|candy|sweets|confections?|lollipops?|cookies?|biscuits?|glass[- ]of[- ]milk|cup[- ]of[- ]milk|milk[- ]bottle|milk[- ]pitcher|milk[- ]cookies|dairy|wine[- ]barrel|wooden[- ]barrel|oak[- ]barrel|beer[- ]barrel|whiskey[- ]barrel|barrel(?!\s+(?:chair|chairs|armchair|vault|ceiling))|breakfast|fried[- ]eggs?|sandwich|sandwiches|toast|coffee[- ]cup|coffee[- ]mug|mug|espresso|smoothie|cheese[- ]grater|liquor|alcohol|spirits|cocktail|whiskey|vodka|wine[- ]bottle)\b/i',
+            'allow_if_domain_has' => ['food', 'baking', 'grilling', 'cooking', 'recipe', 'culinary', 'agriculture', 'health', 'restaurant', 'dining', 'travel', 'wine', 'beverage'],
+        ],
+        [
+            'pattern' => '/\b(toys?|lego|minifigures?|figurines?|dolls?|model[- ]cars?|toy[- ]cars?)\b/i',
+            'allow_if_domain_has' => ['parenting', 'kids', 'toy', 'toys', 'gaming', 'collectibles', 'family'],
+        ],
+        [
+            'pattern' => '/\b(kimono|geisha|geishas|traditional[- ]clothing|dancers?|ballerina|ballet|easter[- ]eggs?|halloween|lanterns?|barefoot|denim|jeans|fabric)\b/i',
+            'allow_if_domain_has' => ['fashion', 'culture', 'travel', 'dance', 'holiday', 'crafts', 'art', 'clothing'],
+        ],
+        [
+            'pattern' => '/\b(motorcycles?|motorbikes?|rally[- ]car|cockpit|pilot|aircraft|cruise[- ]ship|space[- ]shuttle|rockets?|floppy[- ]disks?)\b/i',
+            'allow_if_domain_has' => ['auto', 'automotive', 'aviation', 'space', 'travel', 'transport', 'history', 'aerospace', 'retro'],
+        ],
+        [
+            'pattern' => '/\b(cherry[- ]blossoms?|tulips|butterfly|butterflies|dandelion|volcano|hydrothermal|geothermal|rice[- ]field)\b/i',
+            'allow_if_domain_has' => ['gardening', 'garden', 'plants', 'flowers', 'nature', 'outdoors', 'travel', 'climate', 'environment', 'ecology', 'conservation', 'science', 'geology', 'agriculture'],
+        ],
+        [
+            'pattern' => '/\b(saluki|sighthound|greyhound)\b/i',
+            'allow_if_domain_has' => ['pets', 'dog', 'dogs', 'animal', 'animals'],
+        ],
+        [
+            'pattern' => '/\b(fist|clenched|riot[- ]squad|police|auditorium|theatre[- ]seats|wheelchair|pencil[- ]sharpener|broken[- ]pencil|tin[- ]can|gift[- ]box|parcel|rope|bollard)\b/i',
+            'allow_if_domain_has' => ['law', 'crime', 'justice', 'policing', 'theater', 'theatre', 'entertainment', 'education', 'school', 'health', 'medical', 'marine', 'sailing', 'crafts', 'shopping'],
         ],
         [
             'pattern' => '/\b(garlic|onions?|broccoli|cauliflower|cabbage|carrots?|potatoes?|tomatoes?|avocado|apples?|bananas?|lemons?|strawberries|eggplants?|aubergines?|vegetables?|veggies|lettuce|fresh[- ]herbs?|herbs?|basil|parsley|cilantro|rosemary|cooking|produce)\b/i',
@@ -222,6 +286,104 @@ final class StockImageMatcher
         return false;
     }
 
+    /**
+     * 按 CONDITIONAL_DOMAIN_TOKENS 过滤非目标垂类的歧义词（上沉自宿主池服务，保证零垂类误放行）。
+     *
+     * @param  list<string>  $tokens
+     * @return list<string>
+     */
+    public static function filterConditionalDomainTokens(array $tokens, string $domain): array
+    {
+        $normalizedDomain = strtolower(trim($domain));
+
+        return array_values(array_filter(
+            $tokens,
+            static function (string $token) use ($normalizedDomain): bool {
+                $lower = strtolower($token);
+                if (! isset(self::CONDITIONAL_DOMAIN_TOKENS[$lower])) {
+                    return true;
+                }
+
+                return in_array($normalizedDomain, self::CONDITIONAL_DOMAIN_TOKENS[$lower], true);
+            }
+        ));
+    }
+
+    /**
+     * 归一化标题/关键词中的歧义复合词（如将非美食/美妆领域的 "powder room" / "powder bath" 替换为 "bathroom vanity"）。
+     */
+    public static function normalizeTitleForMatching(string $articleTitle, string $domain = ''): string
+    {
+        $normalizedDomain = strtolower(trim($domain));
+        if (in_array($normalizedDomain, ['food', 'baking', 'beauty'], true)) {
+            return $articleTitle;
+        }
+
+        return preg_replace('/\bpowder[-\s]+(?:rooms?|baths?|bathrooms?)\b/iu', 'bathroom vanity', $articleTitle) ?? $articleTitle;
+    }
+
+    /**
+     * 多词短语优先的领域相关性判定：
+     * 1. 先检查完整多词短语是否连续命中 tags/source_url（如 "traditional ira" / "small business" / "machine learning"），
+     *    严禁将复合短语拆成高歧义单字独立放行；
+     * 2. 回退到经 STOP_AND_AMBIGUOUS_WORDS 与 CONDITIONAL_DOMAIN_TOKENS 过滤后的有效单词交集。
+     *
+     * @param  list<string>  $phrases
+     * @param  list<string>  $fallbackTokens
+     */
+    public static function matchesDomainPhrases(
+        string $tags,
+        string $sourceUrl,
+        array $phrases,
+        array $fallbackTokens = [],
+        string $domain = '',
+    ): bool {
+        $hayNormalized = strtolower(trim(str_replace(['-', '_'], ' ', $tags).' '.self::extractUrlWords($sourceUrl)));
+        if ($hayNormalized === '') {
+            return false;
+        }
+
+        foreach ($phrases as $phrase) {
+            $clean = strtolower(trim((string) preg_replace('/[^a-z0-9\s]+/i', ' ', $phrase)));
+            if ($clean === '') {
+                continue;
+            }
+            $words = preg_split('/\s+/', $clean, -1, PREG_SPLIT_NO_EMPTY) ?: [];
+            if (count($words) >= 2) {
+                $pattern = '/\b'.implode('\s+', array_map(static fn (string $w): string => preg_quote($w, '/'), $words)).'\b/i';
+                if (preg_match($pattern, $hayNormalized) === 1) {
+                    return true;
+                }
+            }
+        }
+
+        $safeTokens = self::filterConditionalDomainTokens(
+            self::tokenizeRelevantWords(implode(' ', $phrases)),
+            $domain
+        );
+        $merged = array_values(array_unique(array_merge($safeTokens, self::filterConditionalDomainTokens($fallbackTokens, $domain))));
+
+        return $merged !== [] && self::matchesAnyToken($tags, $sourceUrl, $merged);
+    }
+
+    /**
+     * 校验候选图（使用原始全量 tags + source_url）是否同时通过黑名单与跨领域守卫。
+     *
+     * @param  list<string>  $domainTokens
+     */
+    public static function passesIngestionGuards(
+        string $tags,
+        string $sourceUrl,
+        string $author = '',
+        array $domainTokens = [],
+    ): bool {
+        if (self::isExcludedSubject(trim($tags.' '.$sourceUrl.' '.$author))) {
+            return false;
+        }
+
+        return ! self::violatesCrossDomainGuard(trim($tags.' '.$sourceUrl), $domainTokens);
+    }
+
     /** @return list<string> */
     public static function tokenizeRelevantWords(string $text): array
     {
@@ -250,9 +412,9 @@ final class StockImageMatcher
      * @param  list<string>  $extraIgnoreWords
      * @return list<string>
      */
-    public static function tokenizeTitleForScoring(string $articleTitle, array $extraIgnoreWords = []): array
+    public static function tokenizeTitleForScoring(string $articleTitle, array $extraIgnoreWords = [], string $domain = ''): array
     {
-        $normalizedTitle = preg_replace('/\bpowder\s+rooms?\b/i', 'bathroom vanity', $articleTitle) ?? $articleTitle;
+        $normalizedTitle = self::normalizeTitleForMatching($articleTitle, $domain);
         $rawTokens = self::tokenizeRelevantWords($normalizedTitle);
         if ($rawTokens === []) {
             return [];
@@ -306,12 +468,12 @@ final class StockImageMatcher
         int $maxQueries = 3,
         array $domainTokens = [],
     ): array {
-        // 剥离 "powder room" 防止图库搜出香料/面粉粉末；改写为具象视觉词
-        $articleTitle = preg_replace('/\bpowder\s+rooms?\b/i', 'bathroom vanity', $articleTitle) ?? $articleTitle;
-        // 剥离双词人名所有格（Jenny Marrs’ / Christina Haack’s）与单词品牌所有格（Zillow’s / Ryobi’s）
+        // 剥离 "powder room" / "powder bath" 复合词（非美食/美妆域），防止图库搜出香料/面粉粉末
+        $articleTitle = self::normalizeTitleForMatching($articleTitle, $domainAnchor);
+        // 剥离双词人名所有格（如 "First Last's"）与单词品牌所有格（如 "Brand's"）
         $cleaned = preg_replace('/\b[A-Z][a-z]+\s+[A-Z][a-z]+(?:[’\']s|s[’\'])(?=\s|$|[^A-Za-z0-9])/u', ' ', $articleTitle) ?? $articleTitle;
         $cleaned = preg_replace('/\b[A-Za-z0-9]+(?:[’\']s|s[’\'])(?=\s|$|[^A-Za-z0-9])/u', ' ', $cleaned) ?? $cleaned;
-        // 剥离全大写品牌缩写（如 IKEA / BILLY / PVC）与 4 位年份/年代词（如 2026 / 1970s）
+        // 剥离全大写品牌缩写（2+ 字母）与 4 位年份/年代词（如 2026 / 1970s）
         $cleaned = preg_replace('/\b(?:[A-Z]{2,}|\d{4}s?)\b/', ' ', $cleaned) ?? $cleaned;
 
         $rawWords = preg_split('/[^a-zA-Z]+/', $cleaned, -1, PREG_SPLIT_NO_EMPTY) ?: [];

@@ -68,4 +68,206 @@ class StoryMatcherTest extends TestCase
         $this->assertTrue(StoryMatcher::matchesDomain('https://sports.yahoo.com/nba/rss.xml', $domains));
         $this->assertFalse(StoryMatcher::matchesDomain('https://hoopswire.com/feed/', $domains));
     }
+
+    public function test_tokens_folds_thousand_separators_and_filters_generic_months_and_filler_words(): void
+    {
+        $a = StoryMatcher::tokens("New Jersey's \$1,700 Credit Could Fund Tutoring in December 2026");
+        $b = StoryMatcher::tokens('$5,000 Retirement Withdrawals Range From 10 Feet and 20 Pounds in 2027 Edition');
+
+        $this->assertContains('1700', $a);
+        $this->assertNotContains('700', $a);
+        $this->assertNotContains('december', $a);
+        $this->assertNotContains('2026', $a);
+
+        $this->assertContains('5000', $b);
+        $this->assertNotContains('000', $b);
+        foreach (['range', 'feet', 'pounds', '2027', 'edition'] as $stop) {
+            $this->assertNotContains($stop, $b);
+        }
+
+        // 保留 SharePoint / PowerShell 等品牌驼峰完整词元，同时继续拆分 stintDeRozan 漏空格词
+        $camels = StoryMatcher::tokens('SharePoint and PowerShell Updates After stintDeRozan');
+        $this->assertContains('sharepoint', $camels);
+        $this->assertContains('powershell', $camels);
+        $this->assertContains('derozan', $camels);
+    }
+
+    public function test_is_same_event_catches_all_round1_true_collisions_and_eliminates_false_positives(): void
+    {
+        // 8 组 Round 1 真实同事件撞车必须全部精准命中
+        $truePairs = [
+            'C10' => [
+                'AI Use Climbs as Developer Confidence Falls',
+                '73% of AI Coding Assistant Users Work With Them Daily',
+                [
+                    'source_title_a' => 'Getting ready for 2026 results: A look back on Developer Survey findings',
+                    'source_title_b' => 'The results of the 2026 Developer Survey are here!',
+                ],
+            ],
+            'C29' => [
+                "João Pedro's Hat-Trick Puts Chelsea's Ipswich Plans in Doubt",
+                "Pedro's Hat-Trick Return Ends With Chelsea Knee Injury Concern",
+                [],
+            ],
+            'C30' => [
+                "Lacey Turner's Injury Removes Strictly's Top Scorer From the Final",
+                "Lacey Turner's Exit Puts Strictly's Glitterball Race in Flux",
+                [],
+            ],
+            'C41' => [
+                "New Jersey's \$1,700 Credit Could Fund Tutoring and Student Services",
+                '$1,700 Credit Could Direct New Jersey Donations Elsewhere',
+                [],
+            ],
+            'C47' => [
+                'Floating-Rate Loans Drive Most Weak Multifamily Coverage',
+                'Floating-Rate Debt Drives $32.5 Billion in Weak Multifamily Coverage',
+                [],
+            ],
+            'C58' => [
+                'Can State Action Move Clean Energy Forward in 2027?',
+                'Can 2027 Keep U.S. Clean Energy Growth Moving?',
+                [],
+            ],
+            'C69' => [
+                "When Does a Structured Note's 70% Barrier Put Principal at Risk?",
+                'A 30% Barrier Can Still Leave a Structured Note With Large Losses',
+                [],
+            ],
+            'C70' => [
+                "A Child's 2026 Roth IRA Limit Follows Their Earned Income",
+                "A Child's 2026 Roth IRA Gift Is Capped by Their Earnings",
+                [],
+            ],
+        ];
+
+        foreach ($truePairs as $cluster => [$a, $b, $opts]) {
+            $res = StoryMatcher::isSameEvent($a, $b, $opts);
+            $this->assertTrue($res['same_event'], "{$cluster} should match: ".json_encode($res));
+        }
+
+        // Round 1 典型误报反例（含 C02 千分位 000、C07 月报、C28 澳中 EV、C37 主题民宿、C45 印度赛道、C50/C51 高频虚词、C62 建筑榜单、C65/C66/C68 微软工具）必须全部归零
+        $falsePairs = [
+            'C02' => [
+                'A $20,000 Giving Plan Can Miss $18,000 in Tax Benefits',
+                'A $17,000 Shortfall Shows What an Airbnb Sale Can Miss',
+                [],
+            ],
+            'C04' => [
+                '29 Push Present Ideas That Fit Your Budget and Your Life',
+                'Could Investing £50 a Month Fit Your Budget?',
+                [],
+            ],
+            'C06' => [
+                'How Eight Annunciation Paintings Recast a Familiar Encounter',
+                "Botticelli's Nativity Turns Florence's Turmoil Into an Apocalypse",
+                [
+                    'source_url_a' => 'https://eclecticlight.co/2026/12/24/christmas-paintings-the-annunciation/',
+                    'source_url_b' => 'https://eclecticlight.co/2026/12/25/christmas-paintings-the-nativity/',
+                ],
+            ],
+            'C07' => [
+                'Can Svelte Components Move Beyond the Browser?',
+                "Can Swift's New APIs Cut Server Tasks and Build Dependencies?",
+                [
+                    'source_title_a' => "What's new in Svelte: December and November 2026",
+                    'source_title_b' => "What's new in Swift: December 2026 Edition",
+                    'source_url_a' => 'https://svelte.dev/blog/whats-new-in-svelte-december-2026/',
+                    'source_url_b' => 'https://www.swift.org/blog/whats-new-in-swift-december-2026/',
+                ],
+            ],
+            'C16' => [
+                'Projector Coverage Runs From 323 to 5,069 Square Feet',
+                'Marble Sealer Coverage Ranges From 50 to 1,600 Square Feet',
+                [],
+            ],
+            'C19' => [
+                'Blue Florals and a White Iron Bed Give This Bedroom Its Charm',
+                "Can Classic Patterns Make a Child's Room Last Longer?",
+                [
+                    'source_title_a' => "The Nancy Meyers Project: A Girl's Bedroom Full of Charm",
+                    'source_title_b' => "The Nancy Meyers Project: A Timeless Boy's Bedroom",
+                ],
+            ],
+            'C22' => [
+                "Can a Home's Surprises Become the Details You Love Most?",
+                'Can Christmas Decor Work With the Colors You Already Love?',
+                [],
+            ],
+            'C28' => [
+                "Plug-Ins Take Nearly 35% of Australia's November Car Sales",
+                "Plug-Ins Reach 73% of China's November Car Sales",
+                [],
+            ],
+            'C36' => [
+                'Curry-Roasted Cauliflower and Black Rice Salad Takes 45 Minutes',
+                'Red Lentil Curry Builds a Creamy Sauce in 45 Minutes',
+                [],
+            ],
+            'C37' => [
+                'Which Themed Airbnb Fits Your U.S. Trip? 10 Stays to Compare',
+                'Which Hobbit House Fits Your Trip? 10 Stays Across the U.S.',
+                [],
+            ],
+            'C44' => [
+                'Does Your Dog Need Colostrum Alone or a Broader Chew?',
+                'What to Check Before Giving Your Dog a Calming Chew',
+                ['domain_tokens' => ['pets', 'dog']],
+            ],
+            'C45' => [
+                "India's Deeptech Startups Face a Customer Test in 2027",
+                "India's Ecommerce Brands Face a Repeat-Buyer Test in 2027",
+                [],
+            ],
+            'C50' => [
+                '9 Jeans Styles for Busy Days and Family Plans',
+                '65 Slow Cooker Meals for Busy Family Days',
+                [],
+            ],
+            'C51' => [
+                '35 Black History Activities Families Can Explore Together',
+                'What Can Families Do Together During Winter Break?',
+                [],
+            ],
+            'C59' => [
+                'Wordle 2018 Answer: SLEET Rewards a Double E Check',
+                'Can IMPLY Fit the Clues in Wordle 2019?',
+                [],
+            ],
+            'C62' => [
+                '10 Skyscrapers Give Cities Distinctive New Silhouettes in 2026',
+                '10 UK Projects Rework Theatres, Workshops and Civic Buildings',
+                [],
+            ],
+            'C65' => [
+                'SharePoint Reindexing Can Stall Other Search Updates for Weeks',
+                'SharePoint Guest and Device Controls Carry Delays and Exceptions',
+                [],
+            ],
+            'C66' => [
+                'Should PowerShell Output Go in a Variable or Down the Pipeline?',
+                'Windows PowerShell 5.1 Can Garble UTF-8 Files Without an Encoding Flag',
+                [],
+            ],
+            'C68' => [
+                'Power Automate Returns 201 for Repeat SharePoint Group Adds',
+                "Power Automate's 100-Item Default Can Leave SharePoint Rows Behind",
+                [],
+            ],
+        ];
+
+        foreach ($falsePairs as $cluster => [$a, $b, $opts]) {
+            $res = StoryMatcher::isSameEvent($a, $b, $opts);
+            $this->assertFalse($res['same_event'], "{$cluster} should NOT match: ".json_encode($res));
+        }
+
+        // eventFingerprint 对词序调整稳定且不依赖千分位格式
+        $fpA = StoryMatcher::eventFingerprint("New Jersey's \$1,700 Credit");
+        $fpB = StoryMatcher::eventFingerprint('1700 Credit in New Jersey');
+        $fpC = StoryMatcher::eventFingerprint('Tesla Cuts Model Y Prices');
+        $this->assertNotSame('', $fpA);
+        $this->assertSame(16, strlen($fpA));
+        $this->assertSame($fpA, $fpB);
+        $this->assertNotSame($fpA, $fpC);
+    }
 }

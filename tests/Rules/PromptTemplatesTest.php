@@ -17,6 +17,8 @@ class PromptTemplatesTest extends TestCase
             'metadataFixer' => PromptTemplates::metadataFixer(),
             'verifier' => PromptTemplates::verifier(),
             'headlineCraftBlock' => \Inova\NovaRewrite\Rules\PromptBlocks::headlineCraftBlock(),
+            'layoutVariantsBlock' => \Inova\NovaRewrite\Rules\PromptBlocks::layoutVariantsBlock(),
+            'allTemplateHeadings' => implode("\n", \Inova\NovaRewrite\Rules\PromptBlocks::allTemplateHeadings()),
         ];
 
         $forbidden = '/\b(?:football|soccer|transfer_status|match_report|club-news|pundits?|goalscorers?|shootouts?|fred|sec|epa|wltp|cltc|nhtsa|401k|janka)\b/i';
@@ -75,5 +77,45 @@ class PromptTemplatesTest extends TestCase
 
         $this->assertStringStartsWith('<p>Opening lead sentence.</p>', $merged);
         $this->assertSame('lead:1|h2:1|list:1|table:0|aside:0', HtmlAssembler::structureSignature($merged));
+    }
+
+    public function test_prompt_blocks_structure_hints_layout_variants_and_asymmetric_pacing(): void
+    {
+        $hints = \Inova\NovaRewrite\Rules\PromptBlocks::structureHints();
+        $variants = \Inova\NovaRewrite\Rules\PromptBlocks::layoutVariants();
+        $layoutBlock = \Inova\NovaRewrite\Rules\PromptBlocks::layoutVariantsBlock();
+
+        $this->assertCount(41, $hints);
+        $this->assertCount(30, $variants);
+        $this->assertSame($layoutBlock, \Inova\NovaRewrite\Rules\PromptBlocks::layoutVariantsBlock());
+
+        // 配平 2/3/4/5 节分布（4 节占比 <= 30%，彻底打破 61% 垄断，且无 "Match the ..." 模板）
+        $counts = [2 => 0, 3 => 0, 4 => 0, 5 => 0];
+        foreach ($hints as $hint) {
+            $n = count($hint);
+            $this->assertArrayHasKey($n, $counts);
+            $counts[$n]++;
+            foreach ($hint as $h2) {
+                $this->assertDoesNotMatchRegularExpression('/\bMatch\s+(?:the|your)\b/i', $h2);
+            }
+        }
+        $this->assertLessThanOrEqual(0.30, $counts[4] / count($hints));
+        $this->assertGreaterThanOrEqual(8, $counts[2]);
+        $this->assertGreaterThanOrEqual(8, $counts[5]);
+
+        // 传入 recent_h2_samples 与 recent_layout_variants 避撞
+        $firstHint = \Inova\NovaRewrite\Rules\PromptBlocks::structureHintFor(0);
+        $nextHint = \Inova\NovaRewrite\Rules\PromptBlocks::structureHintFor(0, $firstHint);
+        $this->assertNotSame($firstHint, $nextHint);
+
+        $firstVar = \Inova\NovaRewrite\Rules\PromptBlocks::layoutVariantFor(0);
+        $nextVar = \Inova\NovaRewrite\Rules\PromptBlocks::layoutVariantFor(0, [$firstVar]);
+        $this->assertNotSame($firstVar, $nextVar);
+
+        // 强注入 CV > 0.30 不对称节奏与合法体裁防误判 insufficient_content
+        $this->assertStringContainsString('CV > 0.30', $layoutBlock);
+        $this->assertStringContainsString('insufficient_content', \Inova\NovaRewrite\Rules\PromptBlocks::integrityBlock());
+        $this->assertStringContainsString('Recipes, how-to steps, Q&A explainers', PromptTemplates::writer());
+        $this->assertStringContainsString('Recipes, how-to steps, Q&A explainers', PromptTemplates::factExtraction());
     }
 }

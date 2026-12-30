@@ -40,4 +40,33 @@ class RevisionBudgetTest extends TestCase
         $this->assertSame([760, 650], RevisionBudget::wordTargets(620));
         $this->assertSame([1150, 850], RevisionBudget::wordTargets(1600));
     }
+
+    public function test_tiered_word_targets_and_accept_floor_prevent_false_rejections(): void
+    {
+        // 分级字数预算：220-450 -> min 380；450-800 -> min 500；800+ -> min 600
+        [$shortTarget, $shortMin] = RevisionBudget::tieredWordTargets(320);
+        $this->assertSame(380, $shortMin);
+        $this->assertGreaterThanOrEqual(450, $shortTarget);
+        $this->assertLessThanOrEqual(520, $shortTarget);
+
+        [$midTarget, $midMin] = RevisionBudget::tieredWordTargets(620);
+        $this->assertSame(500, $midMin);
+        $this->assertGreaterThanOrEqual(600, $midTarget);
+        $this->assertLessThanOrEqual(720, $midTarget);
+
+        [$longTarget, $longMin] = RevisionBudget::tieredWordTargets(1050);
+        $this->assertSame(600, $longMin);
+        $this->assertGreaterThanOrEqual(750, $longTarget);
+        $this->assertLessThanOrEqual(1100, $longTarget);
+
+        // acceptFloor：950 词初稿删去废话精简到 730 词（>= 600）不得被旧 80%（760）误杀
+        $this->assertSame(600, RevisionBudget::acceptFloor(950, 600));
+        $this->assertSame(600, RevisionBudget::acceptFloor(650, 600));
+        $this->assertSame(500, RevisionBudget::acceptFloor(700, 500));
+        $this->assertSame(380, RevisionBudget::acceptFloor(440, 380));
+        $this->assertSame(600, RevisionBudget::acceptFloor(950, 600, isExpand: true));
+
+        // 防止 1200 词长稿被极端腰斩至 610 词（触发 60% 保护下限 = 720）
+        $this->assertSame(720, RevisionBudget::acceptFloor(1200, 600));
+    }
 }

@@ -457,4 +457,229 @@ class PublishGateTest extends TestCase
         $this->assertTrue(Wordlists::isRefusalText("<p>I’m sorry, I can’t help with that request.</p>"));
         $this->assertFalse(Wordlists::isRefusalText('<p>Utility engineers scheduled transformer upgrades across three substations.</p>'));
     }
+
+    public function test_v140_editorial_fourth_wall_regexes_with_positive_and_negative_counterexamples(): void
+    {
+        $this->assertSame('1.4.0', Wordlists::RULES_VERSION);
+        $gate = app(PublishGate::class);
+
+        // 0. AI_CLICHES 移除裸 "but it does not" 误杀（#57 正常转折放行）
+        $butItDoesNot = $gate->check([
+            'title' => 'Broadcaster Adjusts Studio Schedule Around Tournament Weeks',
+            'body_html' => $this->cleanBody().'<p>The work is demanding over a short stretch, but it does not require him to carry the show through a full season.</p>',
+            'min_words' => 100,
+        ]);
+        $this->assertTrue($butItDoesNot->passed(), json_encode($butItDoesNot->issues));
+
+        // R1: prompt_leak - 物主代词 account / launch account
+        $r1Hits = [
+            'Her account does not detail how the recordings were made for younger students.',
+            'The company listed three prototypes in the account of its launch.',
+            'Research cited in the account links early screen exposure to sleep delays.',
+        ];
+        foreach ($r1Hits as $s) {
+            $res = $gate->check(['title' => 'School Reading Program Expands Audio Stories', 'body_html' => $this->cleanBody()."<p>{$s}</p>", 'min_words' => 100]);
+            $this->assertContains('prompt_leak', array_column($res->issues, 'rule'), "R1 should hit: {$s}");
+        }
+        $r1Safe = [
+            'Her account does not accrue interest until the minimum $1,000 balance is funded.',
+            'Transfers in the account are settled within two business days under federal clearing rules.',
+        ];
+        foreach ($r1Safe as $s) {
+            $res = $gate->check(['title' => 'Bank Savings Account Clearing Schedule', 'body_html' => $this->cleanBody()."<p>{$s}</p>", 'min_words' => 100]);
+            $this->assertTrue($res->passed(), "R1 false positive on: {$s}");
+        }
+
+        // R2: prompt_leak - source's / writer's organization
+        $r2Hits = [
+            "The source's argument is that ownership costs belong in monthly affordability estimates.",
+            "Some providers, including the writer's organization, chose to absorb shipping fees.",
+        ];
+        foreach ($r2Hits as $s) {
+            $res = $gate->check(['title' => 'Housing Operating Costs Shift Monthly Budgets', 'body_html' => $this->cleanBody()."<p>{$s}</p>", 'min_words' => 100]);
+            $this->assertContains('prompt_leak', array_column($res->issues, 'rule'), "R2 should hit: {$s}");
+        }
+        $r2Safe = [
+            "The water source's mineral levels rose after heavy spring runoff.",
+            "The speechwriter's organization declined to comment on the draft remarks.",
+        ];
+        foreach ($r2Safe as $s) {
+            $res = $gate->check(['title' => 'Spring Runoff Alters Municipal Water Supply', 'body_html' => $this->cleanBody()."<p>{$s}</p>", 'min_words' => 100]);
+            $this->assertTrue($res->passed(), "R2 false positive on: {$s}");
+        }
+
+        // R3: missing_info_meta - release/interview/description/article/piece does not + options described
+        $r3Hits = [
+            'The interview does not report a tested program outcome.',
+            'The description gives no independent accuracy results for callers.',
+            'The release does not provide pricing for enterprise seats.',
+            'Users navigate settings through the options described.',
+        ];
+        foreach ($r3Hits as $s) {
+            $res = $gate->check(['title' => 'Software Vendor Updates Enterprise Licensing', 'body_html' => $this->cleanBody()."<p>{$s}</p>", 'min_words' => 100]);
+            $this->assertContains('missing_info_meta', array_column($res->issues, 'rule'), "R3 should hit: {$s}");
+        }
+        $r3Safe = [
+            'The software release does not support legacy macOS versions prior to Ventura.',
+            'Users can export monthly tax reports through the options menu in account settings.',
+        ];
+        foreach ($r3Safe as $s) {
+            $res = $gate->check(['title' => 'Desktop Software Compatibility Updates', 'body_html' => $this->cleanBody()."<p>{$s}</p>", 'min_words' => 100]);
+            $this->assertTrue($res->passed(), "R3 false positive on: {$s}");
+        }
+
+        // R4: prompt_leak - before-and-after video / visible after frame / video description
+        $r4Hits = [
+            'Its Illinois before-and-after video shows newly mounted cabinets in the finished frame.',
+            'The video description identifies the contractor behind the floor leveling.',
+        ];
+        foreach ($r4Hits as $s) {
+            $res = $gate->check(['title' => 'Floor Leveling Precedes Kitchen Cabinet Mounting', 'body_html' => $this->cleanBody()."<p>{$s}</p>", 'min_words' => 100]);
+            $this->assertContains('prompt_leak', array_column($res->issues, 'rule'), "R4 should hit: {$s}");
+        }
+        $r4Safe = [
+            'Carpenters checked the timber frame before installing the exterior siding.',
+            'The product page includes a short installation video alongside downloadable PDF manuals.',
+        ];
+        foreach ($r4Safe as $s) {
+            $res = $gate->check(['title' => 'Exterior Siding Framing Inspection Steps', 'body_html' => $this->cleanBody()."<p>{$s}</p>", 'min_words' => 100]);
+            $this->assertTrue($res->passed(), "R4 false positive on: {$s}");
+        }
+
+        // R5: meta_outlet - the article advises/recommends/points to / the piece proposes
+        $r5Hits = [
+            'For staged rollouts, the article recommends updating pilot workstations first.',
+            'The piece proposes comparing that discount against local utility rebates.',
+        ];
+        foreach ($r5Hits as $s) {
+            $res = $gate->check(['title' => 'Staged Workstation Patching Cuts Rollout Friction', 'body_html' => $this->cleanBody()."<p>{$s}</p>", 'min_words' => 100]);
+            $this->assertContains('meta_outlet', array_column($res->issues, 'rule'), "R5 should hit: {$s}");
+        }
+        $r5Safe = [
+            'Under Article 29, the article states that collective rights take precedence in boundary disputes.',
+            'The museum piece cites a 17th-century ledger on its brass plaque.',
+        ];
+        foreach ($r5Safe as $s) {
+            $res = $gate->check(['title' => 'Maritime Boundary Treaty Enters Ratification', 'body_html' => $this->cleanBody()."<p>{$s}</p>", 'min_words' => 100]);
+            $this->assertTrue($res->passed(), "R5 false positive on: {$s}");
+        }
+
+        // R6: meta_outlet - "the reviewer" 连用 (>=2 触发, 单次放行)
+        $r6Hit = $gate->check([
+            'title' => 'Headphone Tuning Balances Midrange Clarity and Treble',
+            'body_html' => $this->cleanBody().'<p>In the reviewer’s listening, treble stayed smooth. Later, the reviewer encountered slight bass bleed.</p>',
+            'min_words' => 100,
+        ]);
+        $this->assertContains('meta_outlet', array_column($r6Hit->issues, 'rule'));
+
+        $r6Safe1 = $gate->check([
+            'title' => 'Clinical Trial Appendix Reviews Sample Sizing',
+            'body_html' => $this->cleanBody().'<p>The peer reviewer noted one statistical limitation in the clinical trial appendix.</p>',
+            'min_words' => 100,
+        ]);
+        $this->assertTrue($r6Safe1->passed(), json_encode($r6Safe1->issues));
+        $r6Safe2 = $gate->check([
+            'title' => 'Permit Applications Follow State Licensing Schedule',
+            'body_html' => $this->cleanBody().'<p>Applications go to the state licensing reviewer before final permit approval.</p>',
+            'min_words' => 100,
+        ]);
+        $this->assertTrue($r6Safe2->passed(), json_encode($r6Safe2->issues));
+
+        // R7: FORMULAIC_CLOSER 扩展 (For prospective fleet customers, the key consideration is... / will determine how / will depend on whether)
+        $recentClosers = [
+            '<p>A.</p><p>For prospective fleet customers, the key consideration is depot charger uptime.</p>',
+            '<p>B.</p><p>Battery pricing will determine how smaller carriers bid on regional routes.</p>',
+        ];
+        $this->assertNotNull(PublishGate::formulaicCloserIssue(
+            '<p>Body.</p><p>For logistics operators, the main checkpoint is winter grid capacity.</p>',
+            $recentClosers
+        ));
+        $this->assertNotNull(PublishGate::formulaicCloserIssue(
+            '<p>Body.</p><p>Adoption rates will depend on whether insurers cut winter premiums.</p>',
+            $recentClosers
+        ));
+        $this->assertNull(PublishGate::formulaicCloserIssue(
+            '<p>Body.</p><p>For commercial pilots, the FAA medical certificate remains valid for twelve calendar months.</p>',
+            $recentClosers
+        ));
+        $this->assertNull(PublishGate::formulaicCloserIssue(
+            '<p>Body.</p><p>Mortgage escrow payments depend on local property tax assessments issued each October.</p>',
+            $recentClosers
+        ));
+
+        // R8: AI_RECAP_OPENERS 软门禁 (>=2 段首复述体触发) + monotoneRhythmIssue 软门禁
+        $recapBody = '<p>That setup is aimed at rural depots lacking three-phase feeds.</p>'
+            .'<p>These features are part of a broader winter maintenance schedule.</p>';
+        $this->assertNotNull(PublishGate::aiRecapOpenerIssue($recapBody));
+        $this->assertNull(PublishGate::aiRecapOpenerIssue(
+            '<p>That shift in monetary policy pushed two-year Treasury yields up 14 basis points.</p>'
+            .'<p>Those figures exclude seasonal farm labor reported in a separate federal survey.</p>'
+        ));
+
+        $monotoneBody = implode('', array_fill(0, 6, '<p>'.implode(' ', array_fill(0, 45, 'word')).'.</p>'));
+        $this->assertNotNull(PublishGate::monotoneRhythmIssue($monotoneBody));
+        $variedBody = '<p>'.implode(' ', array_fill(0, 14, 'short')).'.</p>'
+            .'<p>'.implode(' ', array_fill(0, 85, 'detailed')).'.</p>'
+            .'<p>'.implode(' ', array_fill(0, 22, 'beat')).'.</p>'
+            .'<p>'.implode(' ', array_fill(0, 65, 'analysis')).'.</p>'
+            .'<p>'.implode(' ', array_fill(0, 18, 'note')).'.</p>'
+            .'<p>'.implode(' ', array_fill(0, 50, 'closing')).'.</p>';
+        $this->assertNull(PublishGate::monotoneRhythmIssue($variedBody));
+    }
+
+    public function test_style_issues_reports_multiple_hits_per_rule_and_title_question_colon_tightening(): void
+    {
+        $gate = app(PublishGate::class);
+
+        // preg_match_all 每规则最多报 3 处不同句，确保 ParagraphRevision 可单次清除多处违规
+        $multiBody = $this->cleanBody()
+            .'<p>First note states the release does not provide pricing.</p>'
+            .'<p>Second note says the interview does not report test scores.</p>'
+            .'<p>Third note adds the description gives no independent accuracy results.</p>'
+            .'<p>Fourth note mentions the page does not disclose shipping dates.</p>';
+
+        $res = $gate->check([
+            'title' => 'Hardware Update Ships Across Three Regions',
+            'body_html' => $multiBody,
+            'min_words' => 100,
+        ]);
+        $metaHits = array_values(array_filter($res->issues, fn (array $i): bool => ($i['rule'] ?? '') === 'missing_info_meta'));
+        $this->assertCount(3, $metaHits);
+        $this->assertNotSame($metaHits[0]['sentence'], $metaHits[1]['sentence']);
+
+        // 标题多样性：question_mark (>15%) + colon (>=15%) + Can <专名> / Could / Which 问句识别 + 声明句防误报
+        $recent20 = array_merge(
+            [
+                'Grid Update: North Substations Open',
+                'Battery Supply: Winter Costs Fall',
+                'Transit Rules: Fare Gates Reset', // 3/20 = 15% colon -> triggers!
+                'Can Google Home Handle More Than Smart Devices?',
+                'Could Investing £50 Monthly Build Long-Term Savings?',
+                'Which Heat Pump Fits Cold Northern Climates?',
+                'Will Utility Rebates Offset Spring Panel Costs?', // 4/20 = 20% question_mark -> triggers!
+            ],
+            array_fill(0, 13, 'Regional Operators Expand Charging Bays Across Interstate Routes')
+        );
+        $patterns = PublishGate::overusedTitlePatterns($recent20);
+        $this->assertContains('colon', $patterns);
+        $this->assertContains('question_mark', $patterns);
+        $this->assertContains('yesno_opener', $patterns);
+        $this->assertSame('question_mark', PublishGate::matchesTitlePattern('What Changes Under New Billing Rules?', $patterns));
+        $this->assertNull(PublishGate::matchesTitlePattern('Can Makers Cut Aluminum Packaging Waste by 12%', ['yesno_opener']));
+
+        // 原题丢弃非年份关键数字扣分
+        $facts = 'Adoptium issued security updates for Temurin 17 after a signing key rotation.';
+        $picked = $gate->pickBestHeadline(
+            'A Stolen Key Changed a Temurin Download Listing',
+            [
+                'A Stolen Key Changed a Temurin Download Listing',
+                'Key Rotation Updates Temurin 17 Download Verification',
+            ],
+            [
+                'facts_text' => $facts,
+                'source_title' => 'Temurin 17 Key Rotation Update',
+            ]
+        );
+        $this->assertSame('Key Rotation Updates Temurin 17 Download Verification', $picked);
+    }
 }

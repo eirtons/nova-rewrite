@@ -99,4 +99,20 @@ HTML;
         $this->assertSame('', $res['http://127.0.0.1:1/unreachable']['body']);
         $this->assertNotSame('', $res['http://127.0.0.1:1/unreachable']['error']);
     }
+
+    public function test_fetch_get_with_retry_returns_structured_failure_for_unreachable_url(): void
+    {
+        $res = Fetch::getWithRetry('http://127.0.0.1:1/rss.xml', [
+            'max_retries' => 1,
+            'timeout' => 2,
+            'connect_timeout' => 1,
+            'retry_sleep' => false,
+        ]);
+
+        $this->assertFalse($res['ok']);
+        $this->assertSame(0, $res['status']);
+        $this->assertSame('', $res['body']);
+        $this->assertNotSame('', $res['error']);
+        $this->assertArrayHasKey('unreachable', $res);
+    }
 }
