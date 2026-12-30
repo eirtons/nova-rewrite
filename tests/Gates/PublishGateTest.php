@@ -416,4 +416,45 @@ class PublishGateTest extends TestCase
         $this->assertSame([], $pickedMeta['issues']);
         $this->assertSame('Banks Must Warn You 21 Days Before Raising Transfer Fees', $pickedMeta['title']);
     }
+
+    public function test_fourth_wall_prompt_leaks_and_false_positive_guards_plus_structured_sentence_context(): void
+    {
+        $gate = app(PublishGate::class);
+
+        $badPhrases = [
+            'Details in the source point to a faster rollout.',
+            'The source describes three wiring checkpoints.',
+            'The project description covers framing work.',
+            'The account does not specify local fees.',
+            'The guidance recommends regular checks.',
+            'The setup described here fits narrow spaces.',
+            'These steps are not a universal formula for every buyer.',
+            'It gives no budget figures for contractors.',
+        ];
+        foreach ($badPhrases as $sentence) {
+            $res = $gate->check([
+                'title' => 'Municipal Crew Updates Transit Power Switches',
+                'body_html' => $this->cleanBody()."<p>{$sentence}</p>",
+                'min_words' => 100,
+            ]);
+            $leaks = array_values(array_filter($res->issues, fn (array $i) => ($i['rule'] ?? '') === 'prompt_leak'));
+            $this->assertNotEmpty($leaks, "Expected prompt_leak for: {$sentence}");
+            $this->assertSame($sentence, $leaks[0]['sentence'] ?? null);
+        }
+
+        // 防误报：正常技术/自然/财务语境不得触发第四面墙拦截
+        $safeBody = $this->cleanBody()
+            .'<p>Engineers audited patches in the source code repository and tested sensors in the source water canal.</p>'
+            .'<p>Customers confirmed the account balance covers quarterly maintenance charges without delay.</p>';
+        $safe = $gate->check([
+            'title' => 'Municipal Crew Updates Transit Power Switches',
+            'body_html' => $safeBody,
+            'min_words' => 100,
+        ]);
+        $this->assertTrue($safe->passed(), json_encode($safe->issues));
+
+        // 通用拒答识别
+        $this->assertTrue(Wordlists::isRefusalText("<p>I’m sorry, I can’t help with that request.</p>"));
+        $this->assertFalse(Wordlists::isRefusalText('<p>Utility engineers scheduled transformer upgrades across three substations.</p>'));
+    }
 }

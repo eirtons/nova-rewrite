@@ -130,7 +130,7 @@ class NewsflowAbsorptionsTest extends TestCase
 
     public function test_publish_gate_catches_new_rules_and_skips_quoted_first_person(): void
     {
-        $this->assertSame('1.2.1', Wordlists::RULES_VERSION);
+        $this->assertSame('1.3.0', Wordlists::RULES_VERSION);
         $catalogIds = array_column(app(RuleSet::class)->catalog(), 'id');
         foreach (['foreign_script', 'placeholder', 'first_person', 'heading_hierarchy', 'unverified_100_percent', 'bland_title_suffix'] as $id) {
             $this->assertContains($id, $catalogIds);
@@ -167,14 +167,26 @@ class NewsflowAbsorptionsTest extends TestCase
         ]);
         $this->assertContains('ai_cliche', array_column($fillers->issues, 'rule'));
 
-        // 修订后孤立短重合降级为 warning
-        $partition = PublishGate::partitionAfterRevision(new GateResult(
+        // 修订后孤立短重合（<=14词）降级为 warning，>=15词及缺料审计腔/元报道指代必阻断
+        $mildPartition = PublishGate::partitionAfterRevision(new GateResult(
             'needs_revision',
-            [['rule' => 'overlap', 'severity' => 'revise', 'message' => 'run=15']],
+            [['rule' => 'overlap', 'severity' => 'revise', 'message' => 'run=14']],
+            ['sources' => [['shingle8' => 0.02, 'shingle5' => 0.08, 'common_run' => 14]]]
+        ));
+        $this->assertSame([], $mildPartition['blocking']);
+        $this->assertCount(1, $mildPartition['warnings']);
+
+        $hardPartition = PublishGate::partitionAfterRevision(new GateResult(
+            'needs_revision',
+            [
+                ['rule' => 'overlap', 'severity' => 'revise', 'message' => 'run=15'],
+                ['rule' => 'missing_info_meta', 'severity' => 'revise', 'message' => 'meta'],
+                ['rule' => 'meta_outlet', 'severity' => 'revise', 'message' => 'outlet'],
+            ],
             ['sources' => [['shingle8' => 0.02, 'shingle5' => 0.08, 'common_run' => 15]]]
         ));
-        $this->assertSame([], $partition['blocking']);
-        $this->assertCount(1, $partition['warnings']);
+        $this->assertCount(3, $hardPartition['blocking']);
+        $this->assertSame([], $hardPartition['warnings']);
     }
 
     public function test_feed_reader_extracts_content_encoded_sorted_images_and_clamps_future_date(): void

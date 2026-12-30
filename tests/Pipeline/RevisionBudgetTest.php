@@ -31,4 +31,13 @@ class RevisionBudgetTest extends TestCase
         $this->assertSame(65, RevisionBudget::expansionWords(40));
         $this->assertSame(135, RevisionBudget::expansionWords(100));
     }
+
+    public function test_word_targets_scale_gently_for_short_sources_and_cap_long_sources(): void
+    {
+        $this->assertSame([620, 600], RevisionBudget::wordTargets(180));
+        $this->assertSame([650, 600], RevisionBudget::wordTargets(300));
+        $this->assertSame([690, 620], RevisionBudget::wordTargets(450));
+        $this->assertSame([760, 650], RevisionBudget::wordTargets(620));
+        $this->assertSame([1150, 850], RevisionBudget::wordTargets(1600));
+    }
 }

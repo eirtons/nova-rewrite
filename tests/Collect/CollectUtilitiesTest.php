@@ -83,4 +83,20 @@ HTML;
         $this->assertStringNotContainsString('newsletter', $parsed['text']);
         $this->assertStringNotContainsString('Copyright notice', $parsed['text']);
     }
+
+    public function test_fetch_get_batch_handles_empty_input_and_unreachable_urls_gracefully(): void
+    {
+        $this->assertSame([], Fetch::getBatch([]));
+        $this->assertSame([], Fetch::getBatch(['', '']));
+
+        $res = Fetch::getBatch(['http://127.0.0.1:1/unreachable'], [
+            'concurrency' => 2,
+            'timeout' => 2,
+            'connect_timeout' => 1,
+        ]);
+        $this->assertArrayHasKey('http://127.0.0.1:1/unreachable', $res);
+        $this->assertFalse($res['http://127.0.0.1:1/unreachable']['ok']);
+        $this->assertSame('', $res['http://127.0.0.1:1/unreachable']['body']);
+        $this->assertNotSame('', $res['http://127.0.0.1:1/unreachable']['error']);
+    }
 }

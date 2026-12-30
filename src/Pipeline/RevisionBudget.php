@@ -27,4 +27,35 @@ final class RevisionBudget
     {
         return max(15, $gap + max($buffer, (int) ceil($gap * 0.35)));
     }
+
+    /**
+     * 按原文词数动态计算目标词数与硬下限：短稿温和克制（避免注水重复），长稿平滑封顶控制成本。
+     *
+     * @return array{0: int, 1: int} [targetWords, minWords]
+     */
+    public static function wordTargets(int $sourceWords, int $defaultMin = 650, int $defaultTarget = 820): array
+    {
+        $sourceWords = max(0, $sourceWords);
+        $baseFloor = max(300, min(600, $defaultMin));
+
+        if ($sourceWords < 220) {
+            return [max($baseFloor + 20, 620), $baseFloor];
+        }
+        if ($sourceWords < 360) {
+            return [max($baseFloor + 50, 650), $baseFloor];
+        }
+        if ($sourceWords < 520) {
+            $min = max($baseFloor, min($defaultMin, 620));
+
+            return [max($min + 70, 690), $min];
+        }
+        if ($sourceWords < 750) {
+            return [max($defaultMin + 110, 760), $defaultMin];
+        }
+
+        $target = min(1150, max($defaultTarget, (int) round($sourceWords * 0.95)));
+        $min = max($defaultMin, min(850, (int) round($sourceWords * 0.75)));
+
+        return [$target, $min];
+    }
 }

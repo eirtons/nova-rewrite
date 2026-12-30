@@ -114,4 +114,77 @@ class ParagraphRevisionTest extends TestCase
         $this->assertSame('direct_pass', $outcomes[0]['outcome']);
         $this->assertNull($outcomes[0]['reason']);
     }
+
+    public function test_coexisting_overlap_summary_inline_emphasis_and_fourth_wall_rules_locate_cleanly(): void
+    {
+        $html = '<h2>Overview</h2><p>The <strong>regional depot</strong> opens next Friday with twelve bays.</p><p>Keep unchanged.</p>';
+        $issues = [
+            ['rule' => 'overlap', 'fix' => 'Rewrite overlapping wording.'],
+            ['rule' => 'overlap_sentence', 'sentence' => 'The regional depot opens next Friday with twelve bays.', 'fix' => 'Rewrite overlapping sentence.'],
+        ];
+
+        $target = ParagraphRevision::locate($html, $issues, '');
+        $this->assertNotNull($target);
+        $this->assertSame('The regional depot opens next Friday with twelve bays.', $target->paragraph);
+        $this->assertSame(
+            '<h2>Overview</h2><p>Twelve upgraded bays launch at the northern hub on Friday.</p><p>Keep unchanged.</p>',
+            $target->apply(['paragraph' => 'Twelve upgraded bays launch at the northern hub on Friday.'])
+        );
+
+        // 含 <a> 的段落依然严格禁止局部纯文本覆盖
+        $linked = '<p>See <a href="https://example.com">The regional depot opens next Friday with twelve bays.</a></p>';
+        $this->assertNull(ParagraphRevision::locate($linked, $issues, ''));
+
+        // 破第四面墙与元报道规则同样支持单段定位
+        $metaHtml = '<p>The outlet reports that schedules changed overnight.</p><p>Normal details remain.</p>';
+        $metaTarget = ParagraphRevision::locate($metaHtml, [
+            ['rule' => 'meta_outlet', 'sentence' => 'The outlet reports that schedules changed overnight.', 'fix' => 'Name the publisher.'],
+        ], '');
+        $this->assertNotNull($metaTarget);
+        $this->assertSame('The outlet reports that schedules changed overnight.', $metaTarget->paragraph);
+    }
+
+    public function test_multi_paragraph_batch_patch_rewrites_up_to_three_distinct_paragraphs(): void
+    {
+        $draft = [
+            'content' => '<h2>Section</h2>'
+                .'<p>First flagged sentence from the source report.</p>'
+                .'<p>Clean middle paragraph that must stay intact.</p>'
+                .'<p>Second flagged sentence using a cliché delve approach.</p>',
+        ];
+        $issues = [
+            ['rule' => 'overlap', 'fix' => 'Reduce overlap.'],
+            ['rule' => 'overlap_sentence', 'sentence' => 'First flagged sentence from the source report.', 'fix' => 'Rewrite first sentence.'],
+            ['rule' => 'ai_cliche', 'sentence' => 'Second flagged sentence using a cliché delve approach.', 'fix' => 'Remove delve.'],
+        ];
+
+        $outcomes = [];
+        $revised = ParagraphRevision::revise(
+            $draft,
+            $issues,
+            'Source facts',
+            10,
+            request: function (string $instructions, array $payload) {
+                $this->assertStringContainsString('"paragraphs"', $instructions);
+                $this->assertCount(2, $payload['paragraphs']);
+
+                return [
+                    'paragraphs' => [
+                        ['index' => 0, 'paragraph' => 'First freshly written sentence with concrete verified details.'],
+                        ['index' => 1, 'paragraph' => 'Second clean paragraph using plain direct wording throughout.'],
+                    ],
+                ];
+            },
+            accept: fn () => true,
+            fallback: fn () => $this->fail('Should pass directly via batch patch'),
+            onOutcome: function (array $outcome) use (&$outcomes): void {
+                $outcomes[] = $outcome;
+            }
+        );
+
+        $this->assertSame('direct_pass', $outcomes[0]['outcome']);
+        $this->assertStringContainsString('<p>First freshly written sentence with concrete verified details.</p>', $revised['content']);
+        $this->assertStringContainsString('<p>Clean middle paragraph that must stay intact.</p>', $revised['content']);
+        $this->assertStringContainsString('<p>Second clean paragraph using plain direct wording throughout.</p>', $revised['content']);
+    }
 }

@@ -8,7 +8,7 @@ namespace Inova\NovaRewrite\Rules;
  */
 final class Wordlists
 {
-    public const RULES_VERSION = '1.2.1';
+    public const RULES_VERSION = '1.3.0';
 
     public const REFUSAL_MARKERS = [
         "i can't help",
@@ -125,6 +125,23 @@ final class Wordlists
         '\bas\s+an\s+ai\b',
         '\bthe\s+summary\s+box\b',
         '\bthe\s+(?:original|source)\s+article\b',
+        '\b(?:in|from|within|across)\s+the\s+source\b(?!\s+(?:code|files?|tree|repo|repository|directory|folder|control|branch|water|materials?|rock|plant|facility|region|country|signal|circuit|voltage|current))',
+        '\bthe\s+source(?:\s+of\s+the\s+(?:project|story|article|report|piece|feature|post))?\s+(?:describes?|presents?|gives?|offers?|provides?|states?|notes?|says?|said|mentions?|identifies?|lists?|shows?|explains?|recommends?|suggests?|credits?|names?|reports?|adds?|includes?|contains?|does\s+not|doesn(?:\'|’)t)\b',
+        '\b(?:the|this|that)\s+project\s+description\b',
+        '\b(?:the|this|that)\s+account\s+(?:does\s+not|doesn(?:\'|’)t)\s+(?:describe|specify|mention|state|indicate|confirm|say|report|explain|include|note|identify|detail|provide|give|offer|list|disclose)\b',
+        '\b(?:the|this|that)\s+account\s+(?:gives?\s+no|offers?\s+no|provides?\s+no|omits?|leaves?\s+out)\b',
+        '\b(?:a|the)\s+caption\s+(?:describing|noting|showing|counting|identifying|explaining)\b',
+        '\bthe\s+guidance\s+(?:recommends?|suggests?|notes?|says?|states?|describes?|calls\s+for|advises?)\b',
+        '\b(?:described|named|featured|outlined|detailed|listed|discussed|presented)\s+here\b',
+        '\bthe\s+described\s+(?:approach|design|layout|project|plan|method|setup|style|palette|system|process)\b',
+        '\bthe\s+named\s+(?:shapes?|pieces?|items?|materials?|elements?|options?|examples?|tools?|colors?|features?|models?)\b',
+        '\bmeasured\s+performance\s+claims?\b',
+        '\b(?:rather\s+than|not)\s+a\s+universal\s+formula\b',
+        '\buniversal\s+formula\s+for\s+(?:other|every|all)\b',
+        '\bit\s+(?:gives?|offers?|provides?)\s+no\s+(?:dimensions?|measurements?|budget|cost\s+figures?)\b',
+        '\b(?:it|they)\s+(?:do(?:es)?\s+not|doesn(?:\'|’)t)\s+(?:identify|describe|mention|disclose|list)\s+(?:a\s+particular|any\s+(?:specific|exact|particular)|exact|specific)\b',
+        '\b(?:the|this)\s+project(?:\'|’)s\s+instructions\b',
+        '\bbefore\s+the\s+(?:project|story|article|report)\s+was\s+described\b',
         '\bour\s+(?:reporters|editors|team)\b',
         '\bit\s+remains\s+to\s+be\s+seen\b',
         '\[\[',
@@ -172,4 +189,22 @@ final class Wordlists
 
     /** 机械是非问句开头（允许适度比例，超阈值动态规避） */
     public const TITLE_YESNO_OPENER = '/^(?:is|are|does|do|can|should)\s+(?:the|a|an|your|this)\b/i';
+
+    /** 通用模型拒答识别（忽略 HTML 标签、弯直撇号与多余空白） */
+    public static function isRefusalText(string $text): bool
+    {
+        $normalized = html_entity_decode(strip_tags($text), ENT_QUOTES | ENT_HTML5, 'UTF-8');
+        $normalized = mb_strtolower(trim((string) preg_replace('/\s+/u', ' ', str_replace('’', "'", $normalized))));
+        if ($normalized === '') {
+            return false;
+        }
+
+        foreach (self::REFUSAL_MARKERS as $marker) {
+            if (str_contains($normalized, $marker)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
 }

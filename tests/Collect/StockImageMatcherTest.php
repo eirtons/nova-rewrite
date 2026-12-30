@@ -157,4 +157,44 @@ final class StockImageMatcherTest extends TestCase
         $this->assertFalse(StockImageMatcher::violatesCrossDomainGuard('Boulder, wood, forest, stream', ['outdoors', 'hiking', 'camping']));
         $this->assertNotContains('retired', StockImageMatcher::tokenizeTitleForScoring('An Oregon Home Takes Shape Inside a Retired Boeing 727', ['home']));
     }
+
+    public function test_extended_cross_domain_guards_powder_room_and_preferred_queries(): void
+    {
+        $interiorTokens = ['interior', 'furniture', 'living', 'bedroom', 'bathroom', 'cabinet', 'lighting'];
+
+        // 跨垂类歪图拦截（食材/香料/医疗/税务/数码外设/日历/宗教雕像/涂鸦/垃圾/乐器/建筑外立面/概念图/零售过道）
+        $this->assertTrue(StockImageMatcher::violatesCrossDomainGuard('Spices, cinnamon, paprika, seasoning', $interiorTokens));
+        $this->assertTrue(StockImageMatcher::violatesCrossDomainGuard('Eggplant, aubergine, fresh herbs, basil, cooking', $interiorTokens));
+        $this->assertTrue(StockImageMatcher::violatesCrossDomainGuard('Doctor, stethoscope, hospital, medical', $interiorTokens));
+        $this->assertTrue(StockImageMatcher::violatesCrossDomainGuard('Tax return, accountant, invoice, payroll', $interiorTokens));
+        $this->assertTrue(StockImageMatcher::violatesCrossDomainGuard('Mechanical keyboard, smartphone, computer mouse', $interiorTokens));
+        $this->assertTrue(StockImageMatcher::violatesCrossDomainGuard('Day planner, chalkboard, sticky notes', $interiorTokens));
+        $this->assertTrue(StockImageMatcher::violatesCrossDomainGuard('Graffiti, street art, spray paint', $interiorTokens));
+        $this->assertTrue(StockImageMatcher::violatesCrossDomainGuard('Garbage, dumpster, crumpled paper', $interiorTokens));
+        $this->assertTrue(StockImageMatcher::violatesCrossDomainGuard('Acoustic guitar, violin, orchestra', $interiorTokens));
+        $this->assertTrue(StockImageMatcher::violatesCrossDomainGuard('Abandoned, derelict, historic building facade', $interiorTokens));
+        $this->assertTrue(StockImageMatcher::violatesCrossDomainGuard('Cost of living, euros, dreamcatcher, straw bales', $interiorTokens));
+        $this->assertTrue(StockImageMatcher::violatesCrossDomainGuard('Supermarket aisle, grocery, clothing store', $interiorTokens));
+
+        // barrel chair 合法室内家具不误杀；对应垂类自动放行
+        $this->assertFalse(StockImageMatcher::violatesCrossDomainGuard('Velvet barrel chair, living room, modern furniture', $interiorTokens));
+        $this->assertFalse(StockImageMatcher::violatesCrossDomainGuard('Spices, cinnamon, baking, pastry', ['food', 'baking', 'cooking']));
+        $this->assertFalse(StockImageMatcher::violatesCrossDomainGuard('Eggplant, vegetables, garden harvest', ['garden', 'gardening', 'plants']));
+        $this->assertFalse(StockImageMatcher::violatesCrossDomainGuard('Mechanical keyboard, laptop screen, coding', ['tech', 'software', 'hardware']));
+
+        // powder room 替换 + 颜色食材词忽略
+        $powderQueries = StockImageMatcher::buildTopicQueries('A Tiny Powder Room With Sage and Eggplant Walls', 'interior', ['interior']);
+        $joined = strtolower(implode(' ', $powderQueries));
+        $this->assertStringNotContainsString('powder', $joined);
+        $this->assertStringNotContainsString('sage', $joined);
+        $this->assertStringNotContainsString('eggplant', $joined);
+        $this->assertStringContainsString('bathroom', $joined);
+
+        // AI 输出配图检索词规范化
+        $this->assertSame(
+            ['oak kitchen island', 'brass pendant lighting'],
+            StockImageMatcher::normalizePreferredQueries(['  <b>Oak Kitchen Island</b>  ', 'Brass Pendant Lighting!!', 'third ignored', 'oak kitchen island'])
+        );
+        $this->assertSame(['modern walnut sideboard'], StockImageMatcher::normalizePreferredQueries('Modern Walnut Sideboard, 123, a'));
+    }
 }

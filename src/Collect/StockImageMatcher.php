@@ -45,6 +45,14 @@ final class StockImageMatcher
         'visual', 'visually', 'classic', 'common', 'popular', 'smart', 'luxurious', 'minimalist', 'contemporary', 'stately', 'frameless', 'slatted',
         'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten',
         'upper', 'lower', 'north', 'south', 'east', 'west', 'central', 'middle', 'start', 'head', 'shape', 'tone', 'line', 'gap', 'find', 'finds', 'double', 'doubles', 'anchor', 'anchors', 'hold', 'holds', 'become', 'becomes', 'fill', 'fills', 'share', 'shares', 'put', 'puts', 'set', 'sets', 'give', 'gives', 'take', 'takes', 'use', 'uses', 'guest', 'guests', 'rental', 'secondhand', 'reclaimed', 'salvaged', 'converted', 'conversion', 'extension', 'module', 'modules', 'piece', 'pieces', 'around', 'into', 'from', 'with', 'without', 'retired', 'studio', 'length', 'lengths',
+        'sage', 'eggplant', 'aubergine', 'milk', 'display', 'displays', 'advice', 'week', 'weeks', 'connect', 'connects', 'connected',
+        'pick', 'picks', 'choice', 'choices', 'block', 'blocks', 'where', 'when', 'what', 'why', 'which', 'while', 'month', 'months',
+        'day', 'days', 'today', 'pair', 'pairs', 'paired', 'question', 'questions', 'answer', 'answers', 'mistake', 'mistakes',
+        'reason', 'reasons', 'rule', 'rules', 'option', 'options', 'step', 'steps', 'factor', 'factors', 'benefit', 'benefits',
+        'result', 'results', 'effect', 'impact', 'value', 'cost', 'costs', 'price', 'prices', 'worth', 'avoid', 'avoids',
+        'create', 'creates', 'check', 'checks', 'need', 'needs', 'want', 'wants', 'know', 'knows', 'learn', 'try', 'tries',
+        'clear', 'clears', 'bold', 'calm', 'quiet', 'thing', 'things', 'item', 'items', 'element', 'elements', 'feature', 'features',
+        'makeover', 'refresh', 'upgrade', 'upgrades', 'transform', 'balance', 'contrast',
     ];
 
     /** 常见细分英文实词到图库高频视觉词的通用映射 */
@@ -119,6 +127,58 @@ final class StockImageMatcher
             'pattern' => '/\b(forest|stream|river|waterfall|mountain|canyon|desert|autumn|sunset|sunrise|cliff|boulder|wilderness|dactylifera)\b/i',
             'allow_if_domain_has' => ['outdoors', 'travel', 'nature', 'camping', 'hiking', 'weather', 'photography', 'landscape', 'adventure'],
         ],
+        [
+            'pattern' => '/\b(spices?|seasonings?|paprika|turmeric|cinnamon|cumin|curry[- ]powder|chili[- ]powder|flour|dough|butter|bake|baking|bakery|pastry|pastries|cupcakes?|candies|candy|sweets|confections?|lollipops?|cookies?|biscuits?|glass[- ]of[- ]milk|cup[- ]of[- ]milk|milk[- ]bottle|milk[- ]pitcher|milk[- ]cookies|dairy|wine[- ]barrel|wooden[- ]barrel|oak[- ]barrel|beer[- ]barrel|whiskey[- ]barrel|barrel(?!\s+(?:chair|chairs|armchair|vault|ceiling)))\b/i',
+            'allow_if_domain_has' => ['food', 'baking', 'grilling', 'cooking', 'recipe', 'culinary', 'agriculture', 'health', 'restaurant', 'dining', 'travel'],
+        ],
+        [
+            'pattern' => '/\b(garlic|onions?|broccoli|cauliflower|cabbage|carrots?|potatoes?|tomatoes?|avocado|apples?|bananas?|lemons?|strawberries|eggplants?|aubergines?|vegetables?|veggies|lettuce|fresh[- ]herbs?|herbs?|basil|parsley|cilantro|rosemary|cooking|produce)\b/i',
+            'allow_if_domain_has' => ['food', 'baking', 'grilling', 'cooking', 'recipe', 'garden', 'gardening', 'agriculture', 'health', 'outdoors'],
+        ],
+        [
+            'pattern' => '/\b(doctors?|physicians?|nurses?|patients?|hospitals?|clinics?|medical|medicine|medications?|pharmacy|pharmacist|pills?|syringes?|stethoscope|consultation|diagnosis|prescription|surgery|surgeon|dentist|dental|therapist|healthcare|vaccine|ambulance)\b/i',
+            'allow_if_domain_has' => ['health', 'medical', 'medicine', 'wellness', 'parenting', 'retirement', 'insurance', 'science', 'pets', 'veterinary'],
+        ],
+        [
+            'pattern' => '/\b(tax|taxes|taxation|tax[- ]consultant|tax[- ]return|tax[- ]form|accountant|accounting|bookkeeping|payroll|paycheck|salary|salaries|invoice|invoices|audit|auditor|financial[- ]advisor|calendar[- ]pay|pay[- ]day|payday)\b/i',
+            'allow_if_domain_has' => ['finance', 'money', 'tax', 'accounting', 'investing', 'investment', 'retirement', 'business', 'insurance', 'realestate'],
+        ],
+        [
+            'pattern' => '/\b(keyboards?|computer[- ]mouse|mousepad|enter[- ]key|keycaps?|smartphones?|iphone|ipad|android[- ]phone|mobile[- ]phone|cell[- ]?phones?|laptop[- ]screen|computer[- ]screen|motherboard|microchip|usb[- ]drive|hard[- ]drive|headphones?|earbuds?|gamepad|joystick|server[- ]rack|data[- ]center)\b/i',
+            'allow_if_domain_has' => ['tech', 'technology', 'gadget', 'software', 'hardware', 'cybersecurity', 'computing', 'engineering', 'gaming', 'audio', 'marketing', 'business', 'photography', 'education'],
+        ],
+        [
+            'pattern' => '/\b(calendars?|day[- ]planner|year[- ]planner|weekly[- ]planner|planner[- ]\d{4}|datebook|agenda|question[- ]mark|exclamation[- ]mark|chalkboard|blackboard|whiteboard|sticky[- ]notes?|clipboard)\b/i',
+            'allow_if_domain_has' => ['education', 'school', 'college', 'productivity', 'software', 'business', 'marketing', 'office'],
+        ],
+        [
+            'pattern' => '/\b(statues?|sculptures?|madonna|virgin[- ]mary|jesus|christ|crucifix|saint|buddha|deity|altar|basilica|chapel|synagogue|abbey|monastery|shrine|exhibition|visitors[- ]exhibition|museum[- ]visitors)\b/i',
+            'allow_if_domain_has' => ['travel', 'tourism', 'culture', 'history', 'architecture', 'religion', 'museum', 'art', 'photography'],
+        ],
+        [
+            'pattern' => '/\b(graffiti|street[- ]art|berlin[- ]wall|vandalism|spray[- ]paint|street[- ]sign|signpost|billboard|highway[- ]sign)\b/i',
+            'allow_if_domain_has' => ['travel', 'art', 'photography', 'entertainment', 'automotive', 'car', 'city'],
+        ],
+        [
+            'pattern' => '/\b(garbage|trash|rubbish|litter|landfill|waste[- ]paper|crumpled[- ]paper|scrap[- ]paper|dumpster|junkyard|debris|trash[- ]can|garbage[- ]bag)\b/i',
+            'allow_if_domain_has' => ['climate', 'environment', 'recycling', 'waste', 'science'],
+        ],
+        [
+            'pattern' => '/\b(mandolin|guitars?|violins?|cello|pianos?|drums?|drumkit|trumpet|saxophone|flute|clarinet|banjo|ukulele|harp|accordion|orchestra|concert[- ]hall|musical[- ]instrument)\b/i',
+            'allow_if_domain_has' => ['music', 'audio', 'instrument', 'entertainment', 'education', 'crafts', 'collectibles'],
+        ],
+        [
+            'pattern' => '/\b(facades?|medieval|building[- ]infrastructure|infrastructure|skyscrapers?|cityscape|skyline|downtown|colonnade|bell[- ]tower|clock[- ]tower|roma[- ]ceiling|historic(?:al)?[- ]building|old[- ]town|cobblestone[- ]street|fountains?|outdoor[- ]faucet|drinking[- ]fountain|corrugated|left[- ]house|abandoned|derelict|urbex)\b/i',
+            'allow_if_domain_has' => ['architecture', 'exterior', 'realestate', 'construction', 'travel', 'tourism', 'photography', 'outdoors', 'city'],
+        ],
+        [
+            'pattern' => '/\b(cost[- ]of[- ]living|euros?|concept|creativity|idea[- ]lightbulb|lightbulb[- ]idea|smoke[- ]crack|incandescent[- ]smoke|dreamcatcher|straw[- ]bales?)\b/i',
+            'allow_if_domain_has' => ['finance', 'economy', 'business', 'marketing', 'agriculture', 'farm', 'crafts', 'outdoors', 'travel'],
+        ],
+        [
+            'pattern' => '/\b(grocery|supermarket|aisle|clothing[- ]store|fashion[- ]store|clothes[- ]rack|retail[- ]aisle)\b/i',
+            'allow_if_domain_has' => ['retail', 'shopping', 'fashion', 'clothing', 'food', 'grocery', 'business', 'marketing'],
+        ],
     ];
 
     public static function isExcludedSubject(string $text): bool
@@ -192,7 +252,8 @@ final class StockImageMatcher
      */
     public static function tokenizeTitleForScoring(string $articleTitle, array $extraIgnoreWords = []): array
     {
-        $rawTokens = self::tokenizeRelevantWords($articleTitle);
+        $normalizedTitle = preg_replace('/\bpowder\s+rooms?\b/i', 'bathroom vanity', $articleTitle) ?? $articleTitle;
+        $rawTokens = self::tokenizeRelevantWords($normalizedTitle);
         if ($rawTokens === []) {
             return [];
         }
@@ -245,6 +306,8 @@ final class StockImageMatcher
         int $maxQueries = 3,
         array $domainTokens = [],
     ): array {
+        // 剥离 "powder room" 防止图库搜出香料/面粉粉末；改写为具象视觉词
+        $articleTitle = preg_replace('/\bpowder\s+rooms?\b/i', 'bathroom vanity', $articleTitle) ?? $articleTitle;
         // 剥离双词人名所有格（Jenny Marrs’ / Christina Haack’s）与单词品牌所有格（Zillow’s / Ryobi’s）
         $cleaned = preg_replace('/\b[A-Z][a-z]+\s+[A-Z][a-z]+(?:[’\']s|s[’\'])(?=\s|$|[^A-Za-z0-9])/u', ' ', $articleTitle) ?? $articleTitle;
         $cleaned = preg_replace('/\b[A-Za-z0-9]+(?:[’\']s|s[’\'])(?=\s|$|[^A-Za-z0-9])/u', ' ', $cleaned) ?? $cleaned;
@@ -558,6 +621,40 @@ final class StockImageMatcher
         }
 
         return self::limitChars(ucfirst(trim($fallback)), $maxChars);
+    }
+
+    /**
+     * 规范化 AI 输出的具象配图检索词（2 条以内、纯英文短词组，供图库池精准搜图）。
+     *
+     * @return list<string>
+     */
+    public static function normalizePreferredQueries(mixed $raw, int $max = 2): array
+    {
+        if (is_string($raw)) {
+            $raw = preg_split('/[,;\n]+/', $raw) ?: [];
+        }
+        if (! is_array($raw)) {
+            return [];
+        }
+
+        $queries = [];
+        foreach ($raw as $item) {
+            if (! is_string($item)) {
+                continue;
+            }
+            $clean = strtolower(trim((string) preg_replace('/[^a-zA-Z0-9\s]+/', ' ', strip_tags($item))));
+            $words = preg_split('/\s+/', $clean, -1, PREG_SPLIT_NO_EMPTY) ?: [];
+            $words = array_values(array_filter($words, static fn (string $w): bool => mb_strlen($w) >= 2 && ! is_numeric($w)));
+            if ($words === []) {
+                continue;
+            }
+            $phrase = implode(' ', array_slice($words, 0, 4));
+            if (mb_strlen($phrase) >= 4 && mb_strlen($phrase) <= 48) {
+                $queries[] = $phrase;
+            }
+        }
+
+        return array_slice(array_values(array_unique($queries)), 0, max(1, $max));
     }
 
     public static function simpleStem(string $word): string

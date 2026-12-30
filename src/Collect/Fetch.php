@@ -67,6 +67,113 @@ class Fetch
             : 'NovaRewrite/1.0';
     }
 
+    /**
+     * 通用并发批量抓取（curl_multi）：统一处理协议白名单、8MB 体积上限、代理与分批并发。
+     * 适用于 RSS 批量预取与短摘要原文批量抽取，免除各宿主重复维护 curl_multi 样板。
+     *
+     * @param  array<int, string>  $urls
+     * @param  array{
+     *   concurrency?: int,
+     *   timeout?: int,
+     *   connect_timeout?: int,
+     *   max_bytes?: int,
+     *   max_redirects?: int,
+     *   user_agent?: ?string,
+     *   headers?: list<string>,
+     *   proxy?: string,
+     *   select_timeout?: float,
+     * }  $options
+     * @return array<string, array{ok: bool, status: int, body: string, error: string}>
+     */
+    public static function getBatch(array $urls, array $options = []): array
+    {
+        $urls = array_values(array_unique(array_filter(array_map('strval', $urls))));
+        if ($urls === []) {
+            return [];
+        }
+
+        $concurrency = max(1, (int) ($options['concurrency'] ?? 10));
+        $timeout = max(1, (int) ($options['timeout'] ?? 20));
+        $connectTimeout = max(1, (int) ($options['connect_timeout'] ?? 8));
+        $maxBytes = max(1024, (int) ($options['max_bytes'] ?? 8 * 1024 * 1024));
+        $maxRedirects = max(0, (int) ($options['max_redirects'] ?? 5));
+        $userAgent = trim((string) ($options['user_agent'] ?? '')) ?: self::userAgent();
+        $proxy = trim((string) ($options['proxy'] ?? ''));
+        $selectTimeout = max(0.05, (float) ($options['select_timeout'] ?? 0.5));
+        $headers = $options['headers'] ?? [
+            'Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+            'Accept-Language: en-US,en;q=0.9',
+            'Accept-Encoding: gzip, deflate',
+            'Cache-Control: no-cache',
+        ];
+
+        $results = [];
+        foreach (array_chunk($urls, $concurrency) as $batch) {
+            $mh = curl_multi_init();
+            $handles = [];
+
+            foreach ($batch as $url) {
+                $ch = curl_init();
+                $curlOpts = [
+                    CURLOPT_URL => $url,
+                    CURLOPT_RETURNTRANSFER => true,
+                    CURLOPT_FOLLOWLOCATION => $maxRedirects > 0,
+                    CURLOPT_MAXREDIRS => $maxRedirects,
+                    CURLOPT_PROTOCOLS => CURLPROTO_HTTP | CURLPROTO_HTTPS,
+                    CURLOPT_REDIR_PROTOCOLS => CURLPROTO_HTTP | CURLPROTO_HTTPS,
+                    CURLOPT_TIMEOUT => $timeout,
+                    CURLOPT_CONNECTTIMEOUT => $connectTimeout,
+                    CURLOPT_USERAGENT => $userAgent,
+                    CURLOPT_HTTPHEADER => $headers,
+                    CURLOPT_ENCODING => '',
+                    CURLOPT_NOPROGRESS => false,
+                    CURLOPT_PROGRESSFUNCTION => static fn ($res, int $dlTotal, int $dlNow): int => ($dlNow > $maxBytes || $dlTotal > $maxBytes) ? 1 : 0,
+                ];
+                if ($proxy !== '') {
+                    $curlOpts[CURLOPT_PROXY] = $proxy;
+                }
+                curl_setopt_array($ch, $curlOpts);
+                curl_multi_add_handle($mh, $ch);
+                $handles[$url] = $ch;
+            }
+
+            do {
+                $status = curl_multi_exec($mh, $active);
+                if ($active) {
+                    curl_multi_select($mh, $selectTimeout);
+                }
+            } while ($active && $status === CURLM_OK);
+
+            foreach ($handles as $url => $ch) {
+                $body = curl_multi_getcontent($ch);
+                $httpCode = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
+                $curlError = curl_error($ch);
+                curl_multi_remove_handle($mh, $ch);
+                curl_close($ch);
+
+                if ($httpCode === 200 && is_string($body) && $body !== '') {
+                    $results[$url] = [
+                        'ok' => true,
+                        'status' => $httpCode,
+                        'body' => $body,
+                        'error' => '',
+                    ];
+                } else {
+                    $results[$url] = [
+                        'ok' => false,
+                        'status' => $httpCode,
+                        'body' => '',
+                        'error' => $curlError ?: "HTTP {$httpCode}",
+                    ];
+                }
+            }
+
+            curl_multi_close($mh);
+        }
+
+        return $results;
+    }
+
     /** @param  list<string>  $domains */
     public function get(string $url, array $domains, int $max = 5500000): string
     {

@@ -40,36 +40,45 @@ class PublishGate
 
         if ($rules->isEnabled('ai_cliche')) {
             if (preg_match($rules->aiClichePattern(), $allText, $match)) {
-                $issues[] = $this->issue('ai_cliche', "Remove AI cliché or hedging phrasing (\"{$match[0]}\") and replace with direct factual reporting.");
+                $issues[] = $this->issue(
+                    'ai_cliche',
+                    "Remove AI cliché or hedging phrasing (\"{$match[0]}\") and replace with direct factual reporting.",
+                    $this->matchContext($body, $match[0])
+                );
             } elseif (($classicHits = $this->countClassicFillers($allText)) !== []) {
                 $sample = implode('", "', array_slice(array_keys($classicHits), 0, 5));
-                $issues[] = $this->issue('ai_cliche', "Reduce repetitive AI-favored wording (\"{$sample}\") and use plain, concrete language.");
+                $firstKey = (string) array_key_first($classicHits);
+                $issues[] = $this->issue(
+                    'ai_cliche',
+                    "Reduce repetitive AI-favored wording (\"{$sample}\") and use plain, concrete language.",
+                    $this->matchContext($body, $firstKey)
+                );
             }
         }
 
         if ($rules->isEnabled('placeholder') && preg_match($rules->placeholderPattern(), $allText, $match)) {
-            $issues[] = $this->issue('placeholder', "Remove placeholder or null-value artifact (\"{$match[0]}\").");
+            $issues[] = $this->issue('placeholder', "Remove placeholder or null-value artifact (\"{$match[0]}\").", $this->matchContext($body, $match[0]));
         }
 
         if ($rules->isEnabled('foreign_script') && preg_match(Wordlists::FOREIGN_SCRIPT, $allText, $match)) {
-            $issues[] = $this->issue('foreign_script', "Replace non-Latin text (\"{$match[0]}\") with accurate English wording.");
+            $issues[] = $this->issue('foreign_script', "Replace non-Latin text (\"{$match[0]}\") with accurate English wording.", $this->matchContext($body, $match[0]));
         }
 
         $unquotedBody = TextTools::stripQuotedSpans($allText);
         if ($rules->isEnabled('first_person') && preg_match($rules->firstPersonPattern(), $unquotedBody, $match)) {
-            $issues[] = $this->issue('first_person', "Remove first-person reporting claim (\"{$match[0]}\"); attribute to the named source instead.");
+            $issues[] = $this->issue('first_person', "Remove first-person reporting claim (\"{$match[0]}\"); attribute to the named source instead.", $this->matchContext($body, $match[0]));
         }
 
         if ($rules->isEnabled('missing_info_meta') && preg_match(Wordlists::MISSING_INFO_META, $allText, $match)) {
-            $issues[] = $this->issue('missing_info_meta', "Remove meta-commentary on missing source details (\"{$match[0]}\"); omit absent details cleanly and state only the verified scope.");
+            $issues[] = $this->issue('missing_info_meta', "Remove meta-commentary on missing source details (\"{$match[0]}\"); omit absent details cleanly and state only the verified scope.", $this->matchContext($body, $match[0]));
         }
 
         if ($rules->isEnabled('meta_outlet') && preg_match($rules->metaOutletPattern(), $allText, $match)) {
-            $issues[] = $this->issue('meta_outlet', "Replace abstract source references (\"{$match[0]}\") with the specific named club, agency, or publication.");
+            $issues[] = $this->issue('meta_outlet', "Replace abstract source references (\"{$match[0]}\") with the specific named club, agency, or publication.", $this->matchContext($body, $match[0]));
         }
 
         if ($rules->isEnabled('vague_attribution') && preg_match($rules->vagueAttributionPattern(), $allText, $match)) {
-            $issues[] = $this->issue('vague_attribution', "Replace vague anonymous attribution (\"{$match[0]}\") with a specific named source or omit the claim.");
+            $issues[] = $this->issue('vague_attribution', "Replace vague anonymous attribution (\"{$match[0]}\") with a specific named source or omit the claim.", $this->matchContext($body, $match[0]));
         }
 
         $paragraphs = TextTools::paragraphs($body);
@@ -178,8 +187,12 @@ class PublishGate
         }
 
         // 指令泄露 / 违禁词 / 文风
-        if ($leak = $this->promptLeakIssue($allText)) {
-            $issues[] = $this->issue('prompt_leak', $leak);
+        if ($rules->isEnabled('prompt_leak') && preg_match($rules->promptLeakPattern(), $allText, $leakMatch)) {
+            $issues[] = $this->issue(
+                'prompt_leak',
+                "Remove boilerplate/forbidden phrasing (\"{$leakMatch[0]}\"), invented interviews, links, and placeholders.",
+                $this->matchContext($body, $leakMatch[0])
+            );
         }
 
         if ($rules->isEnabled('avoid_term')) {
@@ -228,7 +241,14 @@ class PublishGate
             );
             $metrics = array_merge($metrics, $orig['metrics']);
             foreach ($orig['issues'] as $oi) {
-                $issues[] = $this->issue((string) ($oi['type'] ?? 'originality'), (string) ($oi['fix'] ?? $oi['detail']));
+                $extra = [];
+                if (! empty($oi['sentence'])) {
+                    $extra['sentence'] = (string) $oi['sentence'];
+                }
+                if (! empty($oi['matched'])) {
+                    $extra['matched'] = (string) $oi['matched'];
+                }
+                $issues[] = $this->issue((string) ($oi['type'] ?? 'originality'), (string) ($oi['fix'] ?? $oi['detail']), $extra);
             }
         }
 
@@ -820,12 +840,12 @@ class PublishGate
     }
 
     /**
-     * 判断修订后的重合是否仅为"整体 8g/5g 均达标、仅孤立短片段 13~20 词重合"。
+     * 判断修订后的重合是否仅为"整体 8g/5g 均达标、仅孤立短片段（<= $hardMaxRun 词）重合"。
      *
      * @param  array<string, mixed>  $metrics
      * @param  array<string, mixed>  $cfg
      */
-    public static function isMildIsolatedRunOverlap(array $metrics, array $cfg = [], int $hardMaxRun = 20): bool
+    public static function isMildIsolatedRunOverlap(array $metrics, array $cfg = [], int $hardMaxRun = 14): bool
     {
         $sources = $metrics['sources'] ?? [];
         if (! is_array($sources) || $sources === []) {
@@ -849,13 +869,13 @@ class PublishGate
     }
 
     /**
-     * 将修订后重检结果拆分为阻断红线与可放行软瑕疵（防建站期孤立短重合误删）。
+     * 将修订后重检结果拆分为阻断红线与可放行软瑕疵（防建站期孤立短重合误删，同时硬阻断破第四面墙/缺料审计腔/元报道指代）。
      *
      * @return array{blocking: list<array<string, mixed>>, warnings: list<array<string, mixed>>}
      */
-    public static function partitionAfterRevision(GateResult $result, array $cfg = [], int $hardMaxRun = 20): array
+    public static function partitionAfterRevision(GateResult $result, array $cfg = [], int $hardMaxRun = 14): array
     {
-        $blockingRules = ['min_words', 'missing_h2', 'overlap', 'overlap_sentence', 'self', 'prompt_leak', 'placeholder', 'first_person', 'foreign_script'];
+        $blockingRules = ['min_words', 'missing_h2', 'overlap', 'overlap_sentence', 'self', 'prompt_leak', 'missing_info_meta', 'meta_outlet', 'placeholder', 'first_person', 'foreign_script'];
         $softOverlapOnly = self::isMildIsolatedRunOverlap($result->metrics, $cfg, $hardMaxRun);
         $blocking = [];
         $warnings = [];
@@ -895,9 +915,40 @@ class PublishGate
         return $total >= 3 ? $hits : [];
     }
 
-    /** @return array{rule: string, severity: string, message: string, fix: string} */
-    private function issue(string $rule, string $message): array
+    /**
+     * 提取命中的具体词句上下文，供 ParagraphRevision 精准定位单段或多段局部修订。
+     *
+     * @return array{matched: string, sentence?: string}
+     */
+    private function matchContext(string $body, string $matched): array
     {
-        return ['rule' => $rule, 'severity' => 'revise', 'message' => $message, 'fix' => $message];
+        $ctx = ['matched' => $matched];
+        if ($body !== '' && $matched !== '') {
+            foreach (TextTools::sentences($body) as $sentence) {
+                if (stripos($sentence, $matched) !== false) {
+                    $ctx['sentence'] = $sentence;
+
+                    return $ctx;
+                }
+            }
+            foreach (TextTools::paragraphs($body) as $paragraph) {
+                if (stripos($paragraph, $matched) !== false) {
+                    $ctx['sentence'] = $paragraph;
+
+                    return $ctx;
+                }
+            }
+        }
+
+        return $ctx;
+    }
+
+    /**
+     * @param  array<string, mixed>  $extra
+     * @return array<string, mixed>
+     */
+    private function issue(string $rule, string $message, array $extra = []): array
+    {
+        return array_merge(['rule' => $rule, 'severity' => 'revise', 'message' => $message, 'fix' => $message], $extra);
     }
 }
