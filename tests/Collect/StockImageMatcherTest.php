@@ -255,4 +255,52 @@ final class StockImageMatcherTest extends TestCase
         $this->assertSame(['kitchen', 'cabinet'], StockImageMatcher::filterConditionalDomainTokens(['kitchen', 'dining', 'treatment', 'cabinet'], 'remodeling'));
         $this->assertSame(['kitchen', 'treatment'], StockImageMatcher::filterConditionalDomainTokens(['kitchen', 'dining', 'treatment'], 'health'));
     }
+
+    public function test_v263_atomic_guards_guard_domain_tokens_and_second_batch_ambiguous_words(): void
+    {
+        // 1. guardDomainTokens 隔离栏目描述泛词（living space / auto insurance / credit history 不再击穿守卫）
+        $remodelingGuard = StockImageMatcher::guardDomainTokens('remodeling', 'Home Remodeling');
+        $this->assertNotContains('space', $remodelingGuard);
+        $this->assertTrue(StockImageMatcher::violatesCrossDomainGuard('motorcycle, motorbike, garage', $remodelingGuard));
+        $this->assertFalse(StockImageMatcher::violatesCrossDomainGuard('faucet, showerhead, bathroom, vanity', $remodelingGuard));
+
+        $financeGuard = StockImageMatcher::guardDomainTokens('finance', 'Personal Finance & Markets');
+        $this->assertNotContains('auto', $financeGuard);
+        $this->assertNotContains('history', $financeGuard);
+        $this->assertTrue(StockImageMatcher::violatesCrossDomainGuard('cockpit, helicopter, pilot, russian', $financeGuard));
+        $this->assertTrue(StockImageMatcher::violatesCrossDomainGuard('floppy-disk, computer-file, data', $financeGuard));
+
+        // 2. 原子守卫组精准拦截（含 Round 2 实测漏网：jet-engine/power-plant/honey/remote-control/suitcase/dartboard/frog/ferrari）
+        $this->assertTrue(StockImageMatcher::violatesCrossDomainGuard('jet-engine, turbofan, turbine', ['ai', 'software']));
+        $this->assertTrue(StockImageMatcher::violatesCrossDomainGuard('power-plant, cooling-tower, nuclear-power', ['ai', 'software']));
+        $this->assertFalse(StockImageMatcher::violatesCrossDomainGuard('power-plant, cooling-tower, nuclear-power', ['climate', 'energy']));
+
+        $this->assertTrue(StockImageMatcher::violatesCrossDomainGuard('honey, honeycomb, beeswax', ['auto', 'automotive']));
+        $this->assertFalse(StockImageMatcher::violatesCrossDomainGuard('honey, honeycomb, beeswax', ['food', 'cooking']));
+
+        $this->assertTrue(StockImageMatcher::violatesCrossDomainGuard('remote-control, tv-remote', ['realestate', 'housing']));
+        $this->assertTrue(StockImageMatcher::violatesCrossDomainGuard('suitcase, luggage, leather', ['gadgets', 'hardware']));
+        $this->assertFalse(StockImageMatcher::violatesCrossDomainGuard('suitcase, luggage, travel', ['travel', 'tourism']));
+
+        $this->assertTrue(StockImageMatcher::violatesCrossDomainGuard('dartboard, darts, target', ['personalfinance', 'finance']));
+        $this->assertTrue(StockImageMatcher::violatesCrossDomainGuard('tree-frog, frog, amphibian', ['architecture', 'exterior']));
+        $this->assertTrue(StockImageMatcher::violatesCrossDomainGuard('ferrari, sports-car, automobile', ['gardening', 'garden']));
+
+        // 3. EXCLUDE_SUBJECT 与第二批单字多义词过滤
+        foreach (['greeting-card', 'kermit', 'covid-19', 'face-mask', 'christmas-motif', 'take-down-my-photo'] as $bad) {
+            $this->assertTrue(StockImageMatcher::isExcludedSubject($bad), "Expected EXCLUDE_SUBJECT for {$bad}");
+        }
+
+        $tokens = StockImageMatcher::tokenizeRelevantWords('Remote Plant Panel Core Model Score Target Control Leak Pad Smoking Window Independence Round Storage');
+        $this->assertSame([], $tokens);
+
+        // 复合短语依然优先匹配
+        $this->assertTrue(StockImageMatcher::matchesDomainPhrases(
+            'data storage, server rack, datacenter',
+            'https://pixabay.com/photos/server-rack-123/',
+            ['data storage'],
+            [],
+            'itpro'
+        ));
+    }
 }

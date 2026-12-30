@@ -460,7 +460,7 @@ class PublishGateTest extends TestCase
 
     public function test_v140_editorial_fourth_wall_regexes_with_positive_and_negative_counterexamples(): void
     {
-        $this->assertSame('1.4.0', Wordlists::RULES_VERSION);
+        $this->assertSame('1.5.0', Wordlists::RULES_VERSION);
         $gate = app(PublishGate::class);
 
         // 0. AI_CLICHES 移除裸 "but it does not" 误杀（#57 正常转折放行）
@@ -647,8 +647,8 @@ class PublishGateTest extends TestCase
         $this->assertCount(3, $metaHits);
         $this->assertNotSame($metaHits[0]['sentence'], $metaHits[1]['sentence']);
 
-        // 标题多样性：question_mark (>15%) + colon (>=15%) + Can <专名> / Could / Which 问句识别 + 声明句防误报
-        $recent20 = array_merge(
+        // 标题多样性：question_mark / yesno_opener 放宽至 >20%（4/20 不锁死，5/20 触发）+ colon (>=15%)
+        $fourQuestions = array_merge(
             [
                 'Grid Update: North Substations Open',
                 'Battery Supply: Winter Costs Fall',
@@ -656,12 +656,18 @@ class PublishGateTest extends TestCase
                 'Can Google Home Handle More Than Smart Devices?',
                 'Could Investing £50 Monthly Build Long-Term Savings?',
                 'Which Heat Pump Fits Cold Northern Climates?',
-                'Will Utility Rebates Offset Spring Panel Costs?', // 4/20 = 20% question_mark -> triggers!
+                'Will Utility Rebates Offset Spring Panel Costs?', // 4/20 = 20% -> MUST NOT lock!
             ],
             array_fill(0, 13, 'Regional Operators Expand Charging Bays Across Interstate Routes')
         );
-        $patterns = PublishGate::overusedTitlePatterns($recent20);
-        $this->assertContains('colon', $patterns);
+        $patterns4 = PublishGate::overusedTitlePatterns($fourQuestions);
+        $this->assertContains('colon', $patterns4);
+        $this->assertNotContains('question_mark', $patterns4);
+        $this->assertNotContains('yesno_opener', $patterns4);
+
+        $fiveQuestions = $fourQuestions;
+        $fiveQuestions[7] = 'Should Utilities Cap Peak Winter Demand Charges?'; // 5/20 = 25% > 20%
+        $patterns = PublishGate::overusedTitlePatterns($fiveQuestions);
         $this->assertContains('question_mark', $patterns);
         $this->assertContains('yesno_opener', $patterns);
         $this->assertSame('question_mark', PublishGate::matchesTitlePattern('What Changes Under New Billing Rules?', $patterns));
@@ -681,5 +687,104 @@ class PublishGateTest extends TestCase
             ]
         );
         $this->assertSame('Key Rotation Updates Temurin 17 Download Verification', $picked);
+    }
+
+    public function test_v150_fourth_wall_v1_to_v5_and_blocking_bland_suffix(): void
+    {
+        $gate = app(PublishGate::class);
+
+        // V1: REPEATED_REVIEWER (>=2 触发, (*SKIP)(*F) 放行 peer/licensing reviewer)
+        $v1Hit = $gate->check([
+            'title' => 'Hotel Location Brings Late Street Noise',
+            'body_html' => $this->cleanBody().'<p>The reviewer stayed near the main plaza. Morning deliveries woke the reviewer before six.</p>',
+            'min_words' => 100,
+        ]);
+        $this->assertContains('meta_outlet', array_column($v1Hit->issues, 'rule'));
+
+        $v1Safe = $gate->check([
+            'title' => 'Clinical Trial Data Clears Peer Review Checks',
+            'body_html' => $this->cleanBody()
+                .'<p>The peer reviewer flagged two statistical gaps. Later, the licensing reviewer approved the permit.</p>',
+            'min_words' => 100,
+        ]);
+        $this->assertTrue($v1Safe->passed(), json_encode($v1Safe->issues));
+
+        // V2: writer/author 元指代
+        foreach ([
+            "Students joined the author's class for seasonal testing.",
+            "The writer's criticism focused on late schedule shifts.",
+            'The writer puts the backup issue plainly for readers.',
+            'Those problems were described by the writer in detail.',
+        ] as $s) {
+            $res = $gate->check(['title' => 'Local Program Adjusts Testing Schedule', 'body_html' => $this->cleanBody()."<p>{$s}</p>", 'min_words' => 100]);
+            $this->assertContains('prompt_leak', array_column($res->issues, 'rule'), "V2 should hit: {$s}");
+        }
+        foreach ([
+            'The author of the 2024 novel spoke at a public library reading in Austin.',
+            "The songwriter's royalties rose 12% after the catalog acquisition closed.",
+        ] as $s) {
+            $res = $gate->check(['title' => 'Public Library Hosts Author Reading', 'body_html' => $this->cleanBody()."<p>{$s}</p>", 'min_words' => 100]);
+            $this->assertTrue($res->passed(), "V2 false positive on: {$s}");
+        }
+
+        // V3: guide/trip account/article's + repeated review (>=2)
+        $v3Guide = $gate->check(['title' => 'Trail Permits Open Next Spring', 'body_html' => $this->cleanBody().'<p>The guide provides no consistent price figures for permits.</p>', 'min_words' => 100]);
+        $this->assertContains('missing_info_meta', array_column($v3Guide->issues, 'rule'));
+
+        $v3Meta = $gate->check(['title' => 'Trail Permits Open Next Spring', 'body_html' => $this->cleanBody()."<p>For regional hikers, the article's climbers packed extra layers.</p>", 'min_words' => 100]);
+        $this->assertContains('meta_outlet', array_column($v3Meta->issues, 'rule'));
+
+        $v3Review = $gate->check(['title' => 'Console Battery Life Tests Show Steady Gains', 'body_html' => $this->cleanBody().'<p>The review says battery life lasts six hours. The review argued against higher prices.</p>', 'min_words' => 100]);
+        $this->assertContains('meta_outlet', array_column($v3Review->issues, 'rule'));
+
+        foreach ([
+            'A national tour guide notes that trail permits open on the first Tuesday of March.',
+            'The annual defense review requires contractors to submit cybersecurity attestations.',
+        ] as $s) {
+            $res = $gate->check(['title' => 'Federal Trail Permits and Defense Reviews', 'body_html' => $this->cleanBody()."<p>{$s}</p>", 'min_words' => 100]);
+            $this->assertTrue($res->passed(), "V3 false positive on: {$s}");
+        }
+
+        // V4: described example / universal ranking / Established X facts / What remains variable
+        foreach ([
+            "The described example's no-pre-tax-balance assumption narrows the result.",
+            'Such scenarios cannot be read as a universal ranking across households.',
+            'Established trip facts cover the northern trailhead.',
+            'What remains variable depends on spring snowmelt.',
+        ] as $s) {
+            $res = $gate->check(['title' => 'Household Tax Scenarios Shift Under New Rules', 'body_html' => $this->cleanBody()."<p>{$s}</p>", 'min_words' => 100]);
+            $this->assertContains('prompt_leak', array_column($res->issues, 'rule'), "V4 should hit: {$s}");
+        }
+        foreach ([
+            'The federal agency established clear emission limits for heavy-duty diesel trucks.',
+            'Monthly mortgage payments remain variable after the initial five-year fixed period.',
+        ] as $s) {
+            $res = $gate->check(['title' => 'Federal Emissions and Mortgage Rates', 'body_html' => $this->cleanBody()."<p>{$s}</p>", 'min_words' => 100]);
+            $this->assertTrue($res->passed(), "V4 false positive on: {$s}");
+        }
+
+        // V5: narrative his/her account (excludes financial accounts)
+        foreach ([
+            'His account also notes that crews repaired three switches.',
+            'Her account holds two feelings about the delayed opening.',
+            'Details listed in his account: three checkpoints remained closed.',
+        ] as $s) {
+            $res = $gate->check(['title' => 'Transit Crews Repair Three Track Switches', 'body_html' => $this->cleanBody()."<p>{$s}</p>", 'min_words' => 100]);
+            $this->assertContains('prompt_leak', array_column($res->issues, 'rule'), "V5 should hit: {$s}");
+        }
+        foreach ([
+            'His retirement account also holds municipal bonds and short-term Treasury bills.',
+            'Her checking account includes free ATM withdrawals across participating networks.',
+        ] as $s) {
+            $res = $gate->check(['title' => 'Retirement and Checking Account Features', 'body_html' => $this->cleanBody()."<p>{$s}</p>", 'min_words' => 100]);
+            $this->assertTrue($res->passed(), "V5 false positive on: {$s}");
+        }
+
+        // 空洞尾缀在 partitionAfterRevision 中升级为强阻断项
+        $partition = PublishGate::partitionAfterRevision(new GateResult('needs_revision', [
+            ['rule' => 'bland_title_suffix', 'severity' => 'revise', 'message' => 'Remove in focus'],
+        ]));
+        $this->assertCount(1, $partition['blocking']);
+        $this->assertSame([], $partition['warnings']);
     }
 }

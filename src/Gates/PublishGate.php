@@ -117,6 +117,15 @@ class PublishGate
                     static fn (string $m): string => "Avoid repeating \"{$m}\"; name the testing publication once or describe the tested behavior directly."
                 ));
             }
+            if (preg_match_all(Wordlists::REPEATED_REVIEW, $allText) >= 2) {
+                array_push($issues, ...$this->collectPatternIssues(
+                    Wordlists::REPEATED_REVIEW,
+                    $allText,
+                    $body,
+                    'meta_outlet',
+                    static fn (string $m): string => "Avoid repeating \"{$m}\"; attribute claims to the named publication or tester directly."
+                ));
+            }
         }
 
         if ($rules->isEnabled('vague_attribution')) {
@@ -440,10 +449,10 @@ class PublishGate
         if ($why >= 3 && ($why / $total) >= 0.15) {
             $patterns[] = 'why_opener';
         }
-        if ($yesno >= 3 && ($yesno / $total) > 0.15) {
+        if ($yesno >= 4 && ($yesno / $total) > 0.20) {
             $patterns[] = 'yesno_opener';
         }
-        if ($questionMark >= 3 && ($questionMark / $total) > 0.15) {
+        if ($questionMark >= 5 && ($questionMark / $total) > 0.20) {
             $patterns[] = 'question_mark';
         }
         if ($imperative >= 3 && ($imperative / $total) >= 0.15) {
@@ -671,7 +680,7 @@ class PublishGate
             }
         } else {
             if ($srcHasKeyNumber) {
-                $score -= 15.0;
+                $score -= 22.0;
             }
             if (preg_match('/\b(?:low-cost|affordable|budget-friendly|major|significant|substantial|various|multiple|several)\b/i', $t) === 1) {
                 $score -= 6.0;
@@ -999,7 +1008,7 @@ class PublishGate
      */
     public static function partitionAfterRevision(GateResult $result, array $cfg = [], int $hardMaxRun = 14): array
     {
-        $blockingRules = ['min_words', 'missing_h2', 'overlap', 'overlap_sentence', 'self', 'prompt_leak', 'missing_info_meta', 'meta_outlet', 'placeholder', 'first_person', 'foreign_script'];
+        $blockingRules = ['min_words', 'missing_h2', 'overlap', 'overlap_sentence', 'self', 'prompt_leak', 'missing_info_meta', 'meta_outlet', 'placeholder', 'first_person', 'foreign_script', 'bland_title_suffix'];
         $softOverlapOnly = self::isMildIsolatedRunOverlap($result->metrics, $cfg, $hardMaxRun);
         $blocking = [];
         $warnings = [];

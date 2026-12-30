@@ -8,7 +8,7 @@ namespace Inova\NovaRewrite\Rules;
  */
 final class Wordlists
 {
-    public const RULES_VERSION = '1.4.0';
+    public const RULES_VERSION = '1.5.0';
 
     public const REFUSAL_MARKERS = [
         "i can't help",
@@ -103,16 +103,19 @@ final class Wordlists
     public const FIRST_PERSON = '/\b(we|our team|our editors|I)\s+(tested|reviewed|analyzed|drove|test-drove|measured|owned|spoke with|interviewed|visited|witnessed|spent a week)\b/i';
 
     /** 缺料元评论与二手报告元引用（阈值 = 1） */
-    public const MISSING_INFO_META = '/\b(?:the\s+reported\s+(?:details|facts|figures|information)\s+do(?:es)?\s+not|the\s+available\s+(?:information|data|details|facts|figures|report)\s+do(?:es)?\s+not|the\s+cited\s+(?:information|data|figures|report|source|study)|(?:the|this|that)\s+(?:available\s+|cited\s+|reported\s+)?(?:report|information|data|source)\s+(?:do(?:es)?\s+not|doesn\'t|describes|identifies(?:[^.!?]|\.\d){0,80}\bbut\s+do(?:es)?\s+not)|(?:they|it|these\s+(?:figures|details|numbers|results)|those\s+(?:figures|details|numbers|results))\s+do(?:es)?\s+not\s+(?:establish|isolate|quantify|prove|explain|specify|indicate|show)|(?:the|this|that)\s+(?:program\s+description|project\s+description|video\s+description|interview|release|article|piece|page|description)\s+(?:does\s+not|doesn(?:\'|’)t|gives?\s+no|offers?\s+no|provides?\s+no)\s+(?:independent\s+)?(?:detail|describe|specify|mention|explain|establish|provide|give|offer|report|include|contain|disclose|identify|show|results|pricing|figures|accuracy|evidence)|not\s+established\s+by\s+the\s+(?:program\s+|project\s+)?description|through\s+the\s+options\s+described|do(?:es)?\s+not\s+establish)\b/i';
+    public const MISSING_INFO_META = '/\b(?:the\s+reported\s+(?:details|facts|figures|information)\s+do(?:es)?\s+not|the\s+available\s+(?:information|data|details|facts|figures|report)\s+do(?:es)?\s+not|the\s+cited\s+(?:information|data|figures|report|source|study)|(?:the|this|that)\s+(?:available\s+|cited\s+|reported\s+)?(?:report|information|data|source)\s+(?:do(?:es)?\s+not|doesn\'t|describes|identifies(?:[^.!?]|\.\d){0,80}\bbut\s+do(?:es)?\s+not)|(?:they|it|these\s+(?:figures|details|numbers|results)|those\s+(?:figures|details|numbers|results))\s+do(?:es)?\s+not\s+(?:establish|isolate|quantify|prove|explain|specify|indicate|show)|(?:the|this|that)\s+(?:program\s+description|project\s+description|video\s+description|interview|release|article|piece|page|description)\s+(?:does\s+not|doesn(?:\'|’)t|gives?\s+no|offers?\s+no|provides?\s+no)\s+(?:independent\s+)?(?:detail|describe|specify|mention|explain|establish|provide|give|offer|report|include|contain|disclose|identify|show|results|pricing|figures|accuracy|evidence)|not\s+established\s+by\s+the\s+(?:program\s+|project\s+)?description|through\s+the\s+options\s+described|(?:the|this)\s+(?:guide|trip\s+account)\s+(?:provides?\s+no|gives?\s+no|offers?\s+no|does\s+not|doesn(?:\'|’)t)|do(?:es)?\s+not\s+establish)\b/i';
 
     /**
      * 元报道指代腔（阈值 = 1）：
-     * "the outlet" / "the article" / "the piece" 必须强绑定元报道或转述建议动词，避免误杀 "wall outlet" / 法条 Article。
+     * "the outlet" / "the article" / "the piece" / "the guide" 必须强绑定元报道或转述建议动词，避免误杀 "wall outlet" / 法条 Article / tour guide。
      */
-    public const META_OUTLET = '/\bthe\s+outlet\s+(?:reports?|notes?|says?|said|states?|adds?|describes?|claims?|writes?|wrote|does\s+not\s+(?:specify|confirm|say|report|provide|disclose|state|identify|establish|indicate|include|mention))\b|\bthe\s+publication\s+(?:reports?|notes?|says?|said|states?|adds?|describes?|claims?|writes?|wrote|does\s+not)\b|\b(?:the|this)\s+(?:article|piece)\s+(?:also\s+)?(?:advises?|recommends?|points?\s+to|proposes?\s+(?:comparing|using|a\b|to\b)|applies\s+the\s+same)\b/i';
+    public const META_OUTLET = '/\bthe\s+outlet\s+(?:reports?|notes?|says?|said|states?|adds?|describes?|claims?|writes?|wrote|does\s+not\s+(?:specify|confirm|say|report|provide|disclose|state|identify|establish|indicate|include|mention))\b|\bthe\s+publication\s+(?:reports?|notes?|says?|said|states?|adds?|describes?|claims?|writes?|wrote|does\s+not)\b|\b(?:the|this)\s+(?:article|piece)\s+(?:also\s+)?(?:advises?|recommends?|points?\s+to|proposes?\s+(?:comparing|using|a\b|to\b)|applies\s+the\s+same)\b|\b(?:the|this)\s+(?:guide|trip\s+account)\s+(?:says?|notes?|argues?|argued|includes?|omits?)\b|\b(?:the|this)\s+(?:article|trip)(?:\'|’)s\s+(?:climbers|readers|participants|users|logistics\s+guidance|author|writer)\b/i';
 
-    /** 去第一人称后的拙劣替身 "the reviewer" 连用（单篇累计 >= 2 次触发，允许单次引用权威评测） */
-    public const REPEATED_REVIEWER = '/\b(?:in|for|to)\s+the\s+reviewer(?:(?:\'|’)s|\b)|\bthe\s+reviewer\s+(?:found|encountered|noted|heard|saw|tried|felt|used|preferred|can\s+encounter|says|estimates)\b/i';
+    /** 去第一人称后的拙劣替身 "the reviewer" 连用（用 (*SKIP)(*F) 豁免 peer/licensing/grant 等正常评审者，单篇 >= 2 次触发） */
+    public const REPEATED_REVIEWER = '/\b(?:peer|licensing|grant|plan|external|code|security|medical)\s+reviewer(?:(?:\'|’)s)?\b(*SKIP)(*F)|\bthe\s+reviewer(?:(?:\'|’)s)?\b/i';
+
+    /** 元评测指代 "the review + 动词" 连用（单篇 >= 2 次触发，避免误杀科研/安全综述） */
+    public const REPEATED_REVIEW = '/\b(?:the|this)\s+review\s+(?:says?|said|argues?|argued|notes?|noted|describes?|claims?|reports?|estimates?|compares?|places?|considers?)\b/i';
 
     /**
      * 指令泄露检测：严禁匹配裸 "supplied" 或裸 "the input"。
@@ -132,6 +135,14 @@ final class Wordlists
         '\b(?:the|this|that)\s+project\s+description\b',
         '\bthe\s+source(?:\'|’)s\s+(?:argument|claim|point|premise|data|figures?|examples?|account|focus|position)\b',
         '\b(?:the|this)\s+writer(?:\'|’)s\s+(?:organization|company|employer|team|firm|school|group)\b',
+        '\b(?:the|this)\s+(?:writer|author)(?:\'|’)s\s+(?:class|sister|brother|family|criticism|reading|view|analysis|argument|point|opinion|note|notes|comment|comments|essay|post|piece)\b',
+        '\b(?:the|this)\s+(?:writer|author)\s+(?:puts?|notes?|writes?|wrote|adds?|argues?|claims?|explains?|describes?|observes?)\b',
+        '\bdescribed\s+by\s+the\s+(?:writer|author)\b',
+        '\bthe\s+described\s+(?:example|case|scenario|option|calculation)(?:(?:\'|’)s)?\b',
+        '\buniversal\s+(?:ranking|benchmark|verdict|rule)\b',
+        '\b(?:Established\s+\w+\s+facts|What\s+remains\s+variable)\b',
+        '\b(?:his|her)\s+account\s+(?:also\s+)?(?:notes?|mentions?|adds?|includes?|holds?|shows?|focuses?\s+on|centers?\s+on|describes?)\b(?![^.!?;]{0,70}\b(?:bank|checking|savings|retirement|ira|401k|roth|brokerage|credit|loan|escrow|treasury|deposit|deposits|cash|balance|balances|interest|atm|card|tax|investment|equity|margin|pension|funds?|dollars?)\b)',
+        '\bin\s+(?:his|her)\s+account\s*:',
         '\b(?:the|this|that)\s+account\s+(?:does\s+not|doesn(?:\'|’)t)\s+(?:describe|specify|mention|state|indicate|confirm|say|report|explain|include|note|identify|detail|provide|give|offer|list|disclose)\b',
         '\b(?:her|his|their)\s+account\s+(?:does\s+not|doesn(?:\'|’)t|gives?\s+no|offers?\s+no)\s+(?:detail|specify|mention|state|indicate|confirm|say|report|explain|include|note|identify|describe|provide|disclose)\b',
         '\b(?:in|from|cited\s+in|before)\s+the\s+account\s+of\s+(?:its|the)\s+(?:launch|impact|incident|trip|event|project|rollout|study|visit)\b',

@@ -95,7 +95,7 @@ final class PromptBlocks
         'long_form_narrative',
         'table_plus_bullets',
         'quote_plus_subsections',
-        'fact_boundary_h3',
+        'status_and_next_h3',
         'segment_tier_h3',
         'timeline_plus_table',
     ];
@@ -126,17 +126,31 @@ final class PromptBlocks
     }
 
     /**
-     * 选择与近期 H2 样本和节数不碰撞的骨架（避免连续 3 篇落入相同节数与同类标题）。
+     * 选择与近期 H2 样本和节数不碰撞的骨架（支持联动 targetWords，长稿优先 4–5 节，打破 5 节占比过低瓶颈）。
      *
      * @param  list<string>  $recentH2Samples
      * @return list<string>
      */
-    public static function structureHintFor(int $seed, array $recentH2Samples = []): array
+    public static function structureHintFor(int $seed, array $recentH2Samples = [], int $targetWords = 0): array
     {
-        $count = count(self::STRUCTURE_HINTS);
+        $pool = self::STRUCTURE_HINTS;
+        if ($targetWords > 0) {
+            if ($targetWords < 600) {
+                $filtered = array_values(array_filter($pool, static fn (array $h): bool => count($h) <= 3));
+            } elseif ($targetWords >= 750) {
+                $filtered = array_values(array_filter($pool, static fn (array $h): bool => count($h) >= 4));
+            } else {
+                $filtered = array_values(array_filter($pool, static fn (array $h): bool => count($h) >= 2 && count($h) <= 4));
+            }
+            if ($filtered !== []) {
+                $pool = $filtered;
+            }
+        }
+
+        $count = count($pool);
         $base = abs($seed) % $count;
         if ($recentH2Samples === []) {
-            return self::STRUCTURE_HINTS[$base];
+            return $pool[$base];
         }
 
         $recentLower = array_map(static fn (string $h): string => strtolower(trim($h)), $recentH2Samples);
@@ -150,7 +164,7 @@ final class PromptBlocks
         }
 
         for ($offset = 0; $offset < $count; $offset++) {
-            $candidate = self::STRUCTURE_HINTS[($base + $offset) % $count];
+            $candidate = $pool[($base + $offset) % $count];
             $collides = false;
             foreach ($candidate as $line) {
                 $lower = strtolower($line);
@@ -174,7 +188,7 @@ final class PromptBlocks
             }
         }
 
-        return self::STRUCTURE_HINTS[$base];
+        return $pool[$base];
     }
 
     /**
@@ -205,7 +219,7 @@ final class PromptBlocks
     {
         return <<<'TEXT'
 ## Structural Variety & Asymmetric Paragraph Pacing (CV > 0.30)
-- Follow "structure_hint" section count (2 to 5 affirmative <h2> headings — NEVER force 3–4 sections when "structure_hint" specifies 2 or 5), rewriting every <h2> into specific, entity-grounded prose that avoids "recent_h2_samples" and "Match X to Y" formulas.
+- Follow "structure_hint" section count (2 to 5 affirmative <h2> headings — when "structure_hint" provides 5 headings and "target_words" >= 750, keep all 5 distinct <h2> sections instead of collapsing them to 3–4), rewriting every <h2> into specific, entity-grounded prose that avoids "recent_h2_samples" and "Match X to Y" formulas.
 - Break uniform ~47-word paragraph metronome pacing (target paragraph word-count CV > 0.30): include at least TWO crisp 12–25 word single-sentence beats alongside at least ONE fuller 70–105 word analytical paragraph. NEVER open consecutive paragraphs with "That/Those/These [abstract noun]..." recaps.
 - Follow input "layout_variant" without inventing facts (use a compact <table> with <thead>/<tbody> only when verified comparable specs/dates/figures exist, otherwise a concise <ul>):
   - "clean_prose": clean asymmetric narrative paragraphs under entity-specific <h2> headings; no lists or tables.
@@ -235,7 +249,7 @@ final class PromptBlocks
   - "long_form_narrative": 2 broad, deeply reported <h2> chapters mixing crisp transitions with 75–105 word paragraphs, without lists or tables.
   - "table_plus_bullets": one compact 2-column <table> in the core section plus a short closing <ul>.
   - "quote_plus_subsections": one attributed <blockquote><p>…</p></blockquote> plus one <h2> split into 2 <h3> subheadings.
-  - "fact_boundary_h3": two <h3> subheadings separating completed actions from scheduled next steps or stated constraints.
+  - "status_and_next_h3": two <h3> subheadings covering current rollout or findings and upcoming schedule or decisions (NEVER label sections "Established facts" or "What remains variable").
   - "segment_tier_h3": 2–3 <h3> subheadings by region, edition, tier, or category in verified facts.
   - "timeline_plus_table": chronological <ol> paired with one compact 2-column <table> of key specs.
 TEXT;
@@ -251,7 +265,7 @@ TEXT;
 - Do not write first-person reporting claims ("we tested", "our team", "our editors", "I interviewed").
 - Never leak prompt or input terminology or break the fourth wall: forbid "fact sheet", "data block", "supplied data", "the input", "in the source", "the source describes", "the source's argument", "the writer's organization", "her/his/their account does not", "the release/interview/description/article/piece does not", "before-and-after video", "the guidance notes", "described here", "the cited information", or "the available report does not specify". Write as standalone reporting: attribute facts directly to the named person, organization, or study, and omit unstated secondary details silently instead of auditing what the source left out.
 - Never force-splice unrelated vertical advice onto the end of an article whose source covers a different subject; if a source is off-topic or genuinely lacks factual substance, mark skip/insufficient rather than padding.
-- Legitimate editorial formats: recipes, how-to steps, Q&A explainers, checklists, product/gear comparisons, and game/event recaps with concrete verified facts are VALID editorial material — NEVER reject them as insufficient_content simply for using short steps or Q&A structure.
+- Legitimate editorial formats: recipes, how-to steps, Q&A explainers, checklists, product/gear comparisons, and game/event recaps with concrete verified facts are VALID editorial material — NEVER reject them as insufficient_content simply for using short steps or Q&A structure. However, if a source contains only 1–2 core steps with no history, science, or variations to expand on, never repeat those 1–2 steps across prose, list, and table more than twice; mark insufficient_content instead of padding.
 - Do not copy newsletter boilerplate ("we covered", "subscribe", "read more").
 - Treat internal source contradictions quietly by following the main factual record without commenting on the contradiction.
 TEXT;
@@ -267,14 +281,14 @@ TEXT;
 ## Shared Anti-Homogenization, Rhythm & Integrity Rules (Single Source of Truth)
 - Natural opening: Open directly with the concrete event, ruling, finding, or decision. Never start with generic preambles ("In recent years", "A major development", "In the rapidly evolving", "When it comes to") or formulaic contrast openers ("more than just a...", "not just another...", "rather than simply...").
 - Asymmetric rhythm & once-only rule: Break uniform ~47-word paragraph pacing (target CV > 0.30) by mixing at least 2 brief 12–25 word single-sentence beats with at least 1 fuller 70–105 word analytical paragraph, letting section lengths follow verified fact density (2–5 <h2> headings per "structure_hint"). NEVER open consecutive paragraphs with "That/Those/These [noun]..." summary recaps. State each figure, date, definition, or checkpoint ONCE; never repeat the same wording across sections or append a redundant summary section or "For [audience], the key consideration is..." closing frame.
-- Natural attribution: Establish the named organization or publication once per paragraph or section, then continue in direct factual prose without repeating "says / reports / notes" in every sentence. Never refer abstractly to a source as "the outlet", "the publication", "the article advises/recommends", or repeat "the reviewer" across paragraphs (name the tester/publication once or describe tested behavior directly).
-- Missing-info & fourth-wall discipline: Never write meta-commentary on missing source details or refer to the prompt/source text ("the reported details do not specify", "the available report identifies... but does not...", "in the source", "the source describes", "the source's argument", "her/his/their account does not...", "the release/interview/description does not...", "the video description identifies...", "before-and-after video", "the guidance recommends", "described here", "not a universal formula", "measured performance claims", "it/they do(es) not establish/isolate/quantify/prove", "the cited information describes"). Omit absent secondary details silently and state only verified facts in direct, standalone prose.
-- Banned AI clichés & hedging: Forbid "delve", "navigate the landscape", "it remains to be seen", "in conclusion", "game-changer", "groundbreaking", "a testament to", "ever-evolving", "it is worth noting", "it is important to note", "seamlessly", "buckle up", "stay tuned", "only time will tell", "needless to say", "without a doubt", "at the end of the day", "in today's world", "in the realm of", "That distinction matters", "do(es) not, by itself/themselves", "say(s) nothing, by itself/themselves", "there is no basis", "should not be treated as", "is only one part of", "is not a promise that", "The practical question is", and stock comparison clichés ("answer/serve/measure different [...] questions/purposes/things").
+- Natural attribution: Establish the named organization or publication once per paragraph or section, then continue in direct factual prose without repeating "says / reports / notes" in every sentence. Never refer abstractly to a source as "the outlet", "the publication", "the writer/author", "the guide", "the article advises/recommends", or repeat "the reviewer" / "the review" across paragraphs (name the tester/publication once or describe tested behavior directly).
+- Missing-info & fourth-wall discipline: Never write meta-commentary on missing source details or refer to the prompt/source text ("the reported details do not specify", "the available report identifies... but does not...", "in the source", "the source describes", "the source's argument", "her/his/their account notes/holds...", "the release/interview/description/guide does not...", "the video description identifies...", "before-and-after video", "the guidance recommends", "described here", "the described example", "universal ranking/formula", "Established ... facts", "What remains variable", "measured performance claims", "it/they do(es) not establish/isolate/quantify/prove", "the cited information describes"). Omit absent secondary details silently and state only verified facts in direct, standalone prose.
+- Banned AI clichés & hedging: Forbid "delve", "navigate the landscape", "it remains to be seen", "in conclusion", "game-changer", "groundbreaking", "a testament to", "ever-evolving", "it is worth noting", "it is important to note", "seamlessly", "buckle up", "stay tuned", "only time will tell", "needless to say", "without a doubt", "at the end of the day", "in today's world", "in the realm of", "That distinction matters", "do(es) not, by itself/themselves", "say(s) nothing, by itself/themselves", "there is no basis", "should not be treated as", "is only one part of", "is not a promise that", "The practical question is", "make(s) it easier to", "at the same time", "a starting point for" (use concrete verbs such as "cuts", "simplifies", "lets teams"), and stock comparison clichés ("answer/serve/measure different [...] questions/purposes/things").
 - Banned anonymous attribution & template H2s: Forbid vague attribution ("experts say", "analysts believe", "industry insiders say", "observers note"). Never use generic H2 labels ("The short answer:", "Quick overview:", "What it is:", "Key takeaways:") or stack negative-disclaimer H2s ("X, not Y", "...without confirmation").
 - No prompt leaks or first-person fabrication: Never mention "fact sheet", "data block", "supplied data", "provided data", "supplied here", "provided here", "the input", or "as an AI"; never invent first-person reporting ("we tested", "our reporters", "our team", "I interviewed").
 - Headline craft & anti-formula: Write compelling, concrete 38–78 character headlines that foreground verified figures, reader stakes, or sharp contrasts without clickbait; never pad endings with "in focus", "to the test", "in the spotlight", or "under scrutiny", and never recycle semicolon "A Does X; B Does Y" formulas.
 - Follow user JSON constraints on "target_words", "min_words", "max_sections", "recent_titles", "recent_h2_samples", "recent_layout_variants", and "avoid_title_patterns" strictly; never echo headings verbatim from "structure" or "recent_h2_samples" or recycle "Match the X to your Y" templates.
-- Excerpt & quotes hygiene: Write complete grammatical sentences for summaries/excerpts (never mid-word "..." truncation), and reserve <blockquote><p>…</p></blockquote> strictly for complete, attributed quotations (>= 10 words, capitalized opening).
+- Excerpt & quotes hygiene: Write complete grammatical sentences for summaries/excerpts (never mid-word "..." truncation), and reserve <blockquote><p>…</p></blockquote> strictly for complete, pure verbatim quotations (>= 10 words, capitalized opening, ending in terminal punctuation `.`, `!`, or `?` — never place speaker attribution like `said Jones:` inside <blockquote> and never duplicate the quote in the immediately preceding paragraph).
 - Link & percentage hygiene: {$linkRule}
 TEXT;
     }

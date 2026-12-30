@@ -114,7 +114,18 @@ class PromptTemplatesTest extends TestCase
 
         // 强注入 CV > 0.30 不对称节奏与合法体裁防误判 insufficient_content
         $this->assertStringContainsString('CV > 0.30', $layoutBlock);
+        $this->assertStringNotContainsString('fact_boundary_h3', $layoutBlock);
+        $this->assertNotContains('fact_boundary_h3', $variants);
+        $this->assertContains('status_and_next_h3', $variants);
+
+        // structureHintFor 联动 targetWords：短稿 <= 3 节，长稿 >= 4 节（含 5 节破冰）
+        for ($s = 0; $s < 10; $s++) {
+            $this->assertLessThanOrEqual(3, count(\Inova\NovaRewrite\Rules\PromptBlocks::structureHintFor($s, [], 500)));
+            $this->assertGreaterThanOrEqual(4, count(\Inova\NovaRewrite\Rules\PromptBlocks::structureHintFor($s, [], 850)));
+        }
+
         $this->assertStringContainsString('insufficient_content', \Inova\NovaRewrite\Rules\PromptBlocks::integrityBlock());
+        $this->assertStringContainsString('make(s) it easier to', \Inova\NovaRewrite\Rules\PromptBlocks::antiHomogenizationBlock());
         $this->assertStringContainsString('Recipes, how-to steps, Q&A explainers', PromptTemplates::writer());
         $this->assertStringContainsString('Recipes, how-to steps, Q&A explainers', PromptTemplates::factExtraction());
     }

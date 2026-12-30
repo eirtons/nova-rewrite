@@ -14,7 +14,7 @@ namespace Inova\NovaRewrite\Collect;
  */
 final class StockImageMatcher
 {
-    public const EXCLUDE_SUBJECT = '/\b(ai[- ]generated|digital ?art|digitalartist|composite|photomontage|montage|collage|mockup|fantasy|abstract|neon|cgi|surreal|fractal|futuristic|cartoon|clipart|anime|illustration|vector|3d render|drawing|sketch|painting|watercolor|comic|pixel art|logo|icon|flag|diagram|chart|graph|screenshot|silhouette|wallpaper|backgrounds|watermark|infographic|template|banner|poster|flyer|frame|border|copy[- ]?space|pooping|poop|toilets?|urinals?|gout|adwords|google[- ]grants|wise[- ]saying|quotes?|inscriptions?)\b/i';
+    public const EXCLUDE_SUBJECT = '/\b(ai[- ]generated|digital ?art|digitalartist|composite|photomontage|montage|collage|mockup|fantasy|abstract|neon|cgi|surreal|fractal|futuristic|cartoon|clipart|anime|illustration|vector|3d render|drawing|sketch|painting|watercolor|comic|pixel art|logo|icon|flag|diagram|chart|graph|screenshot|silhouette|wallpaper|backgrounds|watermark|infographic|template|banner|poster|flyer|frame|border|copy[- ]?space|pooping|poop|toilets?|urinals?|gout|adwords|google[- ]grants|wise[- ]saying|quotes?|inscriptions?|greeting[- ]?cards?|kermit|covid[- ]?19|face[- ]?masks?|christmas[- ]?motif|take[- ]?down)\b/i';
 
     /** 在图库搜索中极易跑偏或无具象含义的泛词/停用词（含 12 个英文月份全称与高歧义弱词） */
     public const STOP_AND_AMBIGUOUS_WORDS = [
@@ -32,6 +32,9 @@ final class StockImageMatcher
         'traditional', 'small', 'side', 'power', 'growth', 'textured', 'launch', 'move', 'switch', 'track',
         'label', 'trust', 'threat', 'risk', 'policy', 'word', 'agent', 'copilot', 'data', 'hand',
         'plate', 'cup', 'screen', 'machine', 'learning', 'deadline', 'deadlines',
+        // Round 2 第二批单字多义词（防 remote->电视遥控器、plant->蜂蜜植物、storage->皮箱、window->旧楼窗户等）
+        'remote', 'plant', 'panel', 'core', 'model', 'score', 'target', 'control', 'leak', 'pad',
+        'smoking', 'window', 'independence', 'round', 'storage',
     ];
 
     /**
@@ -148,16 +151,44 @@ final class StockImageMatcher
             'allow_if_domain_has' => ['finance', 'money', 'invest', 'investing', 'investment', 'bank', 'banking', 'tax', 'retirement', 'mortgage', 'economy', 'crypto', 'wealth', 'budget', 'insurance'],
         ],
         [
-            'pattern' => '/\b(angle[- ]grinder|metalwork|welding|welder|foundry|factory[- ]floor|industrial[- ]machine|excavator|bulldozer|milling[- ]machine|lathe|cnc|drill[- ]press|steam[- ]engine|washing[- ]machine|power[- ]pole|transmission[- ]tower|high[- ]voltage|pylon|electrical[- ]cabinet|wires)\b/i',
+            'pattern' => '/\b(angle[- ]grinder|metalwork|welding|welder|foundry|factory[- ]floor|industrial[- ]machine|excavator|bulldozer|milling[- ]machine|lathe|cnc|drill[- ]press|steam[- ]engine|washing[- ]machine)\b/i',
             'allow_if_domain_has' => ['industrial', 'manufacturing', 'construction', 'machinery', 'metalwork', 'engineering', 'automotive'],
         ],
         [
-            'pattern' => '/\b(sunglasses|eyewear|chess|chessboard|cassette|magnetic[- ]tape|vhs|vinyl[- ]record|beach|seashore|ocean[- ]wave|snow|snowflake|snowman|glacier)\b/i',
-            'allow_if_domain_has' => ['travel', 'beach', 'fashion', 'eyewear', 'music', 'audio', 'game', 'gaming', 'chess', 'sports', 'winter', 'ski', 'weather', 'nature', 'climate', 'environment', 'ecology', 'conservation'],
+            'pattern' => '/\b(power[- ]pole|transmission[- ]tower|high[- ]voltage|pylon|electrical[- ]cabinet|wires|power[- ]plant|cooling[- ]tower|nuclear[- ]power|turbine)\b/i',
+            'allow_if_domain_has' => ['climate', 'energy', 'power', 'nuclear', 'industrial', 'engineering', 'utility'],
         ],
         [
-            'pattern' => '/\b(bird|birds|wildlife|plover|duck|eagle|seagull|pigeon|owl|deer|fox|squirrel|teleconverter|focal[- ]length|camera[- ]lens|dslr|tram|streetcar|light[- ]rail|locomotive|train[- ]station|windmill|road[- ]sign|traffic[- ]sign|one[- ]way[- ]sign)\b/i',
-            'allow_if_domain_has' => ['pets', 'animal', 'wildlife', 'nature', 'bird', 'photography', 'camera', 'travel', 'transport', 'rail', 'train', 'outdoors', 'climate', 'environment', 'ecology', 'conservation'],
+            'pattern' => '/\b(sunglasses|eyewear|beach|seashore|ocean[- ]wave)\b/i',
+            'allow_if_domain_has' => ['travel', 'beach', 'fashion', 'eyewear', 'outdoors'],
+        ],
+        [
+            'pattern' => '/\b(chess|chessboard)\b/i',
+            'allow_if_domain_has' => ['chess', 'game', 'gaming', 'sports'],
+        ],
+        [
+            'pattern' => '/\b(cassette|magnetic[- ]tape|vhs|vinyl[- ]record)\b/i',
+            'allow_if_domain_has' => ['music', 'audio', 'retro'],
+        ],
+        [
+            'pattern' => '/\b(snow|snowflake|snowman|glacier)\b/i',
+            'allow_if_domain_has' => ['winter', 'ski', 'weather', 'nature', 'climate', 'environment', 'ecology', 'conservation', 'outdoors', 'travel'],
+        ],
+        [
+            'pattern' => '/\b(bird|birds|wildlife|plover|duck|eagle|seagull|pigeon|owl|deer|fox|squirrel|tree[- ]frog|giant[- ]trevally|jackfish|frog)\b/i',
+            'allow_if_domain_has' => ['pets', 'animal', 'wildlife', 'nature', 'bird', 'outdoors', 'climate', 'environment', 'ecology', 'conservation', 'aquarium', 'fishing', 'biology', 'science'],
+        ],
+        [
+            'pattern' => '/\b(teleconverter|focal[- ]length|camera[- ]lens|dslr)\b/i',
+            'allow_if_domain_has' => ['photography', 'camera', 'lens'],
+        ],
+        [
+            'pattern' => '/\b(tram|streetcar|light[- ]rail|locomotive|train[- ]station)\b/i',
+            'allow_if_domain_has' => ['travel', 'transport', 'rail', 'train'],
+        ],
+        [
+            'pattern' => '/\b(windmill|road[- ]sign|traffic[- ]sign|one[- ]way[- ]sign)\b/i',
+            'allow_if_domain_has' => ['travel', 'transport', 'auto', 'automotive', 'outdoors'],
         ],
         [
             'pattern' => '/\b(portrait|headshot|selfie|full[- ]length|elderly|elderly[- ]woman|elderly[- ]man|senior|woman|man|girl|boy|child|children|couple|dancing|fashion[- ]model|photo[- ]studio|baby|babies|toddler|toddlers|infant|infants|newborn|newborns|girlfriends|friendship|hug|hugging|valentine|valentines|romance|romantic)\b/i',
@@ -172,6 +203,10 @@ final class StockImageMatcher
             'allow_if_domain_has' => ['food', 'baking', 'grilling', 'cooking', 'recipe', 'culinary', 'agriculture', 'health', 'restaurant', 'dining', 'travel', 'wine', 'beverage'],
         ],
         [
+            'pattern' => '/\b(honey|honeycomb|beeswax)\b/i',
+            'allow_if_domain_has' => ['food', 'cooking', 'baking', 'beekeeping', 'agriculture', 'gardening', 'garden', 'nature'],
+        ],
+        [
             'pattern' => '/\b(toys?|lego|minifigures?|figurines?|dolls?|model[- ]cars?|toy[- ]cars?)\b/i',
             'allow_if_domain_has' => ['parenting', 'kids', 'toy', 'toys', 'gaming', 'collectibles', 'family'],
         ],
@@ -180,8 +215,40 @@ final class StockImageMatcher
             'allow_if_domain_has' => ['fashion', 'culture', 'travel', 'dance', 'holiday', 'crafts', 'art', 'clothing'],
         ],
         [
-            'pattern' => '/\b(motorcycles?|motorbikes?|rally[- ]car|cockpit|pilot|aircraft|cruise[- ]ship|space[- ]shuttle|rockets?|floppy[- ]disks?)\b/i',
-            'allow_if_domain_has' => ['auto', 'automotive', 'aviation', 'space', 'travel', 'transport', 'history', 'aerospace', 'retro'],
+            'pattern' => '/\b(motorcycles?|motorbikes?|rally[- ]car|sports[- ]car|ferrari)\b/i',
+            'allow_if_domain_has' => ['auto', 'automotive', 'motorcycle', 'racing', 'motorsports'],
+        ],
+        [
+            'pattern' => '/\b(cockpit|pilot|aircraft|jet[- ]engine|turbofan|helicopter)\b/i',
+            'allow_if_domain_has' => ['aviation', 'airline', 'flight', 'aerospace'],
+        ],
+        [
+            'pattern' => '/\b(space[- ]shuttle|rockets?)\b/i',
+            'allow_if_domain_has' => ['space', 'astronomy', 'aerospace'],
+        ],
+        [
+            'pattern' => '/\b(cruise[- ]ship)\b/i',
+            'allow_if_domain_has' => ['travel', 'cruise', 'maritime', 'boating'],
+        ],
+        [
+            'pattern' => '/\b(floppy[- ]disks?)\b/i',
+            'allow_if_domain_has' => ['retro', 'computing-history', 'museum'],
+        ],
+        [
+            'pattern' => '/\b(remote[- ]control|tv[- ]remote)\b/i',
+            'allow_if_domain_has' => ['tv', 'television', 'electronics', 'gadgets', 'audio', 'home-theater'],
+        ],
+        [
+            'pattern' => '/\b(suitcase|luggage|packing)\b/i',
+            'allow_if_domain_has' => ['travel', 'tourism', 'flights', 'hotel', 'vacation'],
+        ],
+        [
+            'pattern' => '/\b(darts?|dartboard)\b/i',
+            'allow_if_domain_has' => ['sports', 'games', 'gaming', 'pub'],
+        ],
+        [
+            'pattern' => '/\b(faucets?|showerhead)\b/i',
+            'allow_if_domain_has' => ['home', 'plumbing', 'remodeling', 'bathroom', 'interior'],
         ],
         [
             'pattern' => '/\b(cherry[- ]blossoms?|tulips|butterfly|butterflies|dandelion|volcano|hydrothermal|geothermal|rice[- ]field)\b/i',
@@ -192,8 +259,28 @@ final class StockImageMatcher
             'allow_if_domain_has' => ['pets', 'dog', 'dogs', 'animal', 'animals'],
         ],
         [
-            'pattern' => '/\b(fist|clenched|riot[- ]squad|police|auditorium|theatre[- ]seats|wheelchair|pencil[- ]sharpener|broken[- ]pencil|tin[- ]can|gift[- ]box|parcel|rope|bollard)\b/i',
-            'allow_if_domain_has' => ['law', 'crime', 'justice', 'policing', 'theater', 'theatre', 'entertainment', 'education', 'school', 'health', 'medical', 'marine', 'sailing', 'crafts', 'shopping'],
+            'pattern' => '/\b(fist|clenched|riot[- ]squad|police)\b/i',
+            'allow_if_domain_has' => ['law', 'crime', 'justice', 'policing'],
+        ],
+        [
+            'pattern' => '/\b(auditorium|theatre[- ]seats)\b/i',
+            'allow_if_domain_has' => ['theater', 'theatre', 'entertainment', 'architecture'],
+        ],
+        [
+            'pattern' => '/\b(wheelchair)\b/i',
+            'allow_if_domain_has' => ['health', 'medical', 'disability', 'accessibility'],
+        ],
+        [
+            'pattern' => '/\b(pencil[- ]sharpener|broken[- ]pencil)\b/i',
+            'allow_if_domain_has' => ['education', 'school', 'stationery', 'art', 'crafts'],
+        ],
+        [
+            'pattern' => '/\b(tin[- ]can|gift[- ]box|parcel)\b/i',
+            'allow_if_domain_has' => ['food', 'recycling', 'shopping', 'holiday', 'crafts'],
+        ],
+        [
+            'pattern' => '/\b(rope|bollard)\b/i',
+            'allow_if_domain_has' => ['marine', 'sailing', 'boating'],
         ],
         [
             'pattern' => '/\b(garlic|onions?|broccoli|cauliflower|cabbage|carrots?|potatoes?|tomatoes?|avocado|apples?|bananas?|lemons?|strawberries|eggplants?|aubergines?|vegetables?|veggies|lettuce|fresh[- ]herbs?|herbs?|basil|parsley|cilantro|rosemary|cooking|produce)\b/i',
@@ -284,6 +371,40 @@ final class StockImageMatcher
         }
 
         return false;
+    }
+
+    /**
+     * 仅返回用于跨领域守卫（violatesCrossDomainGuard）的规范化垂类核心标识词：
+     * 严格隔离整站栏目描述泛词（如 "living space" / "auto insurance" / "credit history"），
+     * 防止泛词击穿航空、汽车或宇宙等不相干守卫组。
+     *
+     * @return list<string>
+     */
+    public static function guardDomainTokens(string $domain, string $domainLabel = ''): array
+    {
+        $normDomain = strtolower(trim($domain));
+        $tokens = [];
+
+        if ($normDomain !== '') {
+            $tokens[] = $normDomain;
+            foreach (preg_split('/[^a-z0-9]+/', $normDomain, -1, PREG_SPLIT_NO_EMPTY) ?: [] as $part) {
+                if (mb_strlen($part) >= 2 && ! is_numeric($part)) {
+                    $tokens[] = $part;
+                }
+            }
+        }
+
+        if ($domainLabel !== '') {
+            $leakyCrossWords = ['space', 'history', 'auto'];
+            foreach (self::tokenizeRelevantWords($domainLabel) as $tok) {
+                if (in_array($tok, $leakyCrossWords, true) && $tok !== $normDomain) {
+                    continue;
+                }
+                $tokens[] = $tok;
+            }
+        }
+
+        return array_values(array_unique($tokens));
     }
 
     /**

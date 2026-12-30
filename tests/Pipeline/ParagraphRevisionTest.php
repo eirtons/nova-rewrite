@@ -267,4 +267,80 @@ class ParagraphRevisionTest extends TestCase
         $this->assertSame('Expanded Single Section Headline', $expanded['title']);
         $this->assertStringContainsString('Additional verified details', $expanded['content']);
     }
+
+    public function test_v263_soft_whole_body_filter_partial_skip_and_revise_with_progress(): void
+    {
+        // 1. 纯软节奏提示不送局部/全文重写
+        $this->assertTrue(ParagraphRevision::isSoftWholeBodyOnly([['code' => 'monotone_rhythm']]));
+        $this->assertTrue(ParagraphRevision::isSoftWholeBodyOnly([['rule' => 'monotone_rhythm'], ['rule' => 'attribution_density']]));
+        $this->assertFalse(ParagraphRevision::isSoftWholeBodyOnly([['code' => 'monotone_rhythm'], ['code' => 'overlap_sentence']]));
+
+        // 2. locateMultiple 支持跳过最多 1 处不可唯一定位项（如带 <a> 链接的段落），先修好其余可定位段落
+        $html = '<h2>Details</h2>'
+            .'<p>First overlapping line matches source text.</p>'
+            .'<p>Second <a href="https://example.com">linked overlapping line</a> cannot be patched.</p>'
+            .'<p>Third line contains cliche delve phrasing.</p>';
+
+        $issues = [
+            ['code' => 'overlap_sentence', 'sentence' => 'First overlapping line matches source text.', 'fix' => 'Rewrite 1.'],
+            ['code' => 'overlap_sentence', 'sentence' => 'Second linked overlapping line cannot be patched.', 'fix' => 'Rewrite 2.'],
+            ['code' => 'ai_cliche', 'sentence' => 'Third line contains cliche delve phrasing.', 'fix' => 'Remove delve.'],
+        ];
+
+        $batch = ParagraphRevision::locateMultiple($html, $issues, 'Source facts.');
+        $this->assertNotNull($batch);
+        $this->assertCount(2, $batch);
+
+        // 3. reviseWithProgress：首轮局部修补把阻断数从 2 降到 1 时保留成果并补第 2 轮局部修补直通，避免回退全文重写
+        $draft = [
+            'content' => '<h2>Details</h2>'
+                .'<p>First overlapping line matches source text.</p>'
+                .'<p>Third line contains cliche delve phrasing.</p>',
+        ];
+        $round = 0;
+        $final = ParagraphRevision::reviseWithProgress(
+            $draft,
+            [
+                ['code' => 'overlap_sentence', 'sentence' => 'First overlapping line matches source text.', 'fix' => 'Rewrite 1.'],
+                ['code' => 'ai_cliche', 'sentence' => 'Third line contains cliche delve phrasing.', 'fix' => 'Remove delve.'],
+            ],
+            'Source facts.',
+            5,
+            evaluateIssues: function (array $d): array {
+                $out = [];
+                if (str_contains($d['content'], 'overlapping')) {
+                    $out[] = ['code' => 'overlap_sentence', 'sentence' => 'First overlapping line matches source text.', 'fix' => 'Rewrite 1.'];
+                }
+                if (str_contains($d['content'], 'delve')) {
+                    $sentence = str_contains($d['content'], 'still mentions')
+                        ? 'Third line still mentions delve phrasing.'
+                        : 'Third line contains cliche delve phrasing.';
+                    $out[] = ['code' => 'ai_cliche', 'sentence' => $sentence, 'fix' => 'Remove delve.'];
+                }
+
+                return $out;
+            },
+            request: function (string $instructions, array $payload) use (&$round): array {
+                $round++;
+                if ($round === 1) {
+                    // 首轮仅修好第 1 段，第 2 段误留 delve（阻断数 2 -> 1）
+                    return [
+                        'paragraphs' => [
+                            ['index' => 0, 'paragraph' => 'First freshly rewritten line with concrete facts.'],
+                            ['index' => 1, 'paragraph' => 'Third line still mentions delve phrasing.'],
+                        ],
+                    ];
+                }
+
+                // 第 2 轮仅需单段修补第 2 段即可全清
+                return ['paragraph' => 'Third line uses plain direct factual wording.'];
+            },
+            accept: fn (array $d): bool => ! str_contains($d['content'], 'overlapping') && ! str_contains($d['content'], 'delve'),
+            fallback: fn () => $this->fail('Should pass directly in round 2 without full revision'),
+        );
+
+        $this->assertSame(2, $round);
+        $this->assertStringNotContainsString('overlapping', $final['content']);
+        $this->assertStringNotContainsString('delve', $final['content']);
+    }
 }

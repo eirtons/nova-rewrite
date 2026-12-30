@@ -101,11 +101,44 @@ class HtmlAssembler
         }
 
         $clean = $this->sanitizer->sanitize($raw);
+        $clean = self::normalizeBlockquotes($clean);
 
         return (string) preg_replace_callback(
             '/ class="([^"]*)"/',
             fn ($m) => in_array($m[1], $this->allowedClasses, true) ? $m[0] : '',
             $clean
+        );
+    }
+
+    /**
+     * 规范化 <blockquote>：剥离引号前残留的 "Name said:" 内联归因，并将引号末尾悬空逗号规整为句号。
+     */
+    public static function normalizeBlockquotes(string $html): string
+    {
+        if (! str_contains(strtolower($html), '<blockquote')) {
+            return $html;
+        }
+
+        return (string) preg_replace_callback(
+            '#(<blockquote\b[^>]*>)(.*?)(</blockquote>)#is',
+            static function (array $m): string {
+                $inner = $m[2];
+                $inner = (string) preg_replace(
+                    '/^(\s*(?:<p\b[^>]*>)?)\s*[A-Z][A-Za-z.\'\-\s]{1,45}\b(?:said|says|wrote|added|noted|explained|advised|warned|recalled)\s*[:,]\s*(?=["“])/u',
+                    '$1',
+                    $inner,
+                    1
+                );
+                $inner = (string) preg_replace(
+                    '/(?<=\S),\s*(["”\'’]?\s*(?:<\/p>\s*)?)$/u',
+                    '.$1',
+                    $inner,
+                    1
+                );
+
+                return $m[1].$inner.$m[3];
+            },
+            $html
         );
     }
 

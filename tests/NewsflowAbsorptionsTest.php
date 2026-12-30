@@ -91,7 +91,11 @@ class NewsflowAbsorptionsTest extends TestCase
         $this->assertStringContainsString('First safe sentence.', $rescued);
         $this->assertStringContainsString('Third safe sentence.', $rescued);
         $this->assertStringNotContainsString('bannedword', strtolower($rescued));
-        $this->assertStringNotContainsString('<h2', $rescued);
+        $this->assertStringContainsString('<p>Second.</p>', $assembler->clean("<h2>H</h2>\n\n<p>Second.</p>"));
+        $this->assertSame(
+            '<blockquote><p>“Keep winter brakes inspected early.”</p></blockquote>',
+            $assembler->clean('<blockquote><p>Jones said: “Keep winter brakes inspected early,”</p></blockquote>')
+        );
     }
 
     public function test_unicode_words_title_jaccard_and_originality_inverted_index_with_quote_exemption(): void
@@ -130,7 +134,7 @@ class NewsflowAbsorptionsTest extends TestCase
 
     public function test_publish_gate_catches_new_rules_and_skips_quoted_first_person(): void
     {
-        $this->assertSame('1.4.0', Wordlists::RULES_VERSION);
+        $this->assertSame('1.5.0', Wordlists::RULES_VERSION);
         $catalogIds = array_column(app(RuleSet::class)->catalog(), 'id');
         foreach (['foreign_script', 'placeholder', 'first_person', 'heading_hierarchy', 'unverified_100_percent', 'bland_title_suffix'] as $id) {
             $this->assertContains($id, $catalogIds);

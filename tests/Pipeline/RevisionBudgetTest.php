@@ -69,4 +69,11 @@ class RevisionBudgetTest extends TestCase
         // 防止 1200 词长稿被极端腰斩至 610 词（触发 60% 保护下限 = 720）
         $this->assertSame(720, RevisionBudget::acceptFloor(1200, 600));
     }
+
+    public function test_patch_expansion_words_uses_generous_v263_buffer(): void
+    {
+        $this->assertSame(55, RevisionBudget::patchExpansionWords(10));
+        $this->assertSame(85, RevisionBudget::patchExpansionWords(40));
+        $this->assertSame(150, RevisionBudget::patchExpansionWords(100));
+    }
 }

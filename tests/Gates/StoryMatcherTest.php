@@ -270,4 +270,75 @@ class StoryMatcherTest extends TestCase
         $this->assertSame($fpA, $fpB);
         $this->assertNotSame($fpA, $fpC);
     }
+
+    public function test_v263_series_installment_conflict_and_round2_edge_cases(): void
+    {
+        // 1. 连载分卷序号互斥负门控：Chapter 4 vs 5、Part 1 vs 2、Part 3 vs 4 必须不判同事件
+        $c46 = StoryMatcher::isSameEvent(
+            'Dr. Acula Walkthrough: Exploring the Mansion',
+            'Dr. Acula Walkthrough: Escaping the Attic',
+            [
+                'source_title_a' => 'Dr. Acula Chapter 4 Walkthrough',
+                'source_title_b' => 'Dr. Acula Chapter 5 Walkthrough',
+                'source_url_a' => 'https://example.com/dr-acula-chapter-4-walkthrough',
+                'source_url_b' => 'https://example.com/dr-acula-chapter-5-walkthrough',
+            ]
+        );
+        $this->assertFalse($c46['same_event']);
+        $this->assertSame('series_index_conflict', $c46['reason']);
+
+        $c39 = StoryMatcher::isSameEvent(
+            'Marelux Underwater Photo Book Review',
+            'Marelux Underwater Photo Book Follow-Up',
+            [
+                'source_title_a' => 'Marelux Photo Book Part 1',
+                'source_title_b' => 'Marelux Photo Book Part 2',
+            ]
+        );
+        $this->assertFalse($c39['same_event']);
+        $this->assertSame('series_index_conflict', $c39['reason']);
+
+        // 2. Round 2 漏检堵死：C20 双专名锚点、C44 相近金额 15% 内、C36 短源题
+        $c20 = StoryMatcher::isSameEvent(
+            "Humbert Targets the Top 10 With Rusedski's Serve-and-Volley Plan",
+            'Humbert Overhauls Return Game Before January Swing',
+            [
+                'source_title_a' => 'Ugo Humbert hires Greg Rusedski for top 10 push',
+                'source_title_b' => 'Ugo Humbert explains Greg Rusedski coaching linkup',
+            ]
+        );
+        $this->assertTrue($c20['same_event']);
+
+        $c44 = StoryMatcher::isSameEvent(
+            'Texas Nuclear Fund Opens $350 Million for Reactor Bids',
+            'Texas Nuclear Fund Awards $345 Million for Reactor Sites',
+            []
+        );
+        $this->assertTrue($c44['same_event']);
+
+        $c36 = StoryMatcher::isSameEvent(
+            'Why Female Dogs Hump Toys and Guests',
+            'Why Dogs Hump During Play',
+            [
+                'source_title_a' => 'Why Female Dogs Hump',
+                'source_title_b' => 'Why Dogs Hump',
+            ]
+        );
+        $this->assertTrue($c36['same_event']);
+
+        // 3. Round 2 误报归零：shape / activities / building / game
+        $shapeFp = StoryMatcher::isSameEvent(
+            'Five Storage Ideas Shape a Small Mudroom',
+            'Warm Wood Finishes Shape a Modern Kitchen',
+            []
+        );
+        $this->assertFalse($shapeFp['same_event']);
+
+        $stemFp = StoryMatcher::isSameEvent(
+            'Spring STEM Activities for Elementary Science',
+            'Fall STEM Activities for Middle School',
+            []
+        );
+        $this->assertFalse($stemFp['same_event']);
+    }
 }

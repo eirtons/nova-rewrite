@@ -38,9 +38,15 @@ final class RevisionBudget
     }
 
     /** 局部小幅扩写目标增加比例余量，避免模型按紧绷字数输出后再次跌破下限回退全文修订。 */
-    public static function expansionWords(int $gap, int $buffer = 25): int
+    public static function expansionWords(int $gap, int $buffer = 25, float $ratio = 0.35): int
     {
-        return max(15, $gap + max($buffer, (int) ceil($gap * 0.35)));
+        return max(15, $gap + max($buffer, (int) ceil($gap * $ratio)));
+    }
+
+    /** 局部扩写稳妥余量（+45 词 / 50% 比例），降低 below_min_words_after_patch 回退率。 */
+    public static function patchExpansionWords(int $gap): int
+    {
+        return self::expansionWords($gap, 45, 0.50);
     }
 
     /**

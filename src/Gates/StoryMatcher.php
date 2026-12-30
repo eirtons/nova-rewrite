@@ -45,6 +45,7 @@ class StoryMatcher
         'choose', 'world', 'control', 'controls', 'delay', 'delays', 'data', 'digital', 'online',
         'color', 'colors', 'colour', 'colours', 'standout', 'tracking', 'watches', 'watch', 'free', 'printable', 'companies',
         'project', 'projects', 'sale', 'sales', 'forward', 'ins',
+        'shape', 'shapes', 'activities', 'activity', 'building', 'buildings', 'game', 'games', 'walkthrough', 'walkthroughs',
         '2024', '2025', '2026', '2027', '2028',
         'january', 'february', 'march', 'april', 'june', 'july', 'august', 'september', 'october', 'november', 'december',
         'jan', 'feb', 'mar', 'apr', 'jun', 'jul', 'aug', 'sep', 'sept', 'oct', 'nov', 'dec',
@@ -217,6 +218,25 @@ class StoryMatcher
             }
         }
 
+        $srcTitleA = trim((string) ($opts['source_title_a'] ?? ''));
+        $srcTitleB = trim((string) ($opts['source_title_b'] ?? ''));
+
+        // 连载/分卷序号互斥负门控：Chapter 4 vs 5、Part 1 vs 2、Episode 2 vs 3 直接判定不同事件
+        if (self::hasSeriesIndexConflict(
+            [$titleA, $srcTitleA, self::urlSlugText($urlA)],
+            [$titleB, $srcTitleB, self::urlSlugText($urlB)]
+        )) {
+            return [
+                'same_event' => false,
+                'score' => 0.0,
+                'shared' => 0,
+                'jaccard' => 0.0,
+                'overlap_coeff' => 0.0,
+                'common' => [],
+                'reason' => 'series_index_conflict',
+            ];
+        }
+
         $synonyms = (array) ($opts['synonyms'] ?? []);
         $phrases = (array) ($opts['phrase_replacements'] ?? []);
         $extraStop = array_merge(
@@ -232,7 +252,8 @@ class StoryMatcher
         $stats = self::pairMetrics($coreA, $coreB);
         $numsA = array_values(array_filter($allA, static fn (string $t): bool => ctype_digit($t)));
         $numsB = array_values(array_filter($allB, static fn (string $t): bool => ctype_digit($t)));
-        $numConflict = $numsA !== [] && $numsB !== [] && array_intersect($numsA, $numsB) === [];
+        // 相近数值（如 $350M vs $345M 误差 <= 15% 的非年份金额）不触发 numConflict 豁免
+        $numConflict = $numsA !== [] && $numsB !== [] && ! self::hasCompatibleNumbers($numsA, $numsB);
 
         $titleHit = ($stats['shared'] >= 3 && $stats['jaccard'] >= 0.27 && $stats['overlap_coeff'] >= 0.42)
             || ($stats['shared'] >= 2 && $stats['jaccard'] >= 0.40 && $stats['overlap_coeff'] >= 0.65 && ! $numConflict);
@@ -253,8 +274,6 @@ class StoryMatcher
             ];
         }
 
-        $srcTitleA = trim((string) ($opts['source_title_a'] ?? ''));
-        $srcTitleB = trim((string) ($opts['source_title_b'] ?? ''));
         if ($srcTitleA !== '' && $srcTitleB !== '') {
             // 剥离相同的 "专栏/系列名:" 前缀（如 "The Nancy Meyers Project: ..." / "Power Automate: ..."），防系列连载误判同事件
             [$cmpSrcA, $cmpSrcB] = self::stripSharedColonSeriesPrefix($srcTitleA, $srcTitleB);
@@ -263,6 +282,16 @@ class StoryMatcher
             $srcStats = self::pairMetrics($srcCoreA, $srcCoreB);
             $srcHit = ($srcStats['shared'] >= 3 && $srcStats['jaccard'] >= 0.50 && $srcStats['overlap_coeff'] >= 0.70)
                 || ($srcStats['shared'] >= 4 && $srcStats['jaccard'] >= 0.40 && $srcStats['overlap_coeff'] >= 0.55);
+
+            // 极短源题（<=3 核心词且 jaccard >= 0.60, ov >= 0.85）或共享 >= 2 个源题专名锚点时，只要改写题也有交集即判定同事件
+            if (! $srcHit && $stats['shared'] >= 1) {
+                $minSrc = min(count($srcCoreA), count($srcCoreB));
+                if ($srcStats['shared'] >= 2 && $minSrc > 0 && $minSrc <= 3 && $srcStats['jaccard'] >= 0.60 && $srcStats['overlap_coeff'] >= 0.85) {
+                    $srcHit = true;
+                } elseif (count(self::sharedProperAnchors($cmpSrcA, $cmpSrcB, $extraStop)) >= 2) {
+                    $srcHit = true;
+                }
+            }
 
             if ($srcHit) {
                 return [
@@ -407,5 +436,131 @@ class StoryMatcher
         }
 
         return [$a, $b];
+    }
+
+    /**
+     * @param  list<string>  $textsA
+     * @param  list<string>  $textsB
+     */
+    private static function hasSeriesIndexConflict(array $textsA, array $textsB): bool
+    {
+        $mapA = self::extractSeriesIndices($textsA);
+        $mapB = self::extractSeriesIndices($textsB);
+        if ($mapA === [] || $mapB === []) {
+            return false;
+        }
+
+        foreach ($mapA as $label => $valsA) {
+            if (! isset($mapB[$label])) {
+                continue;
+            }
+            if (array_intersect($valsA, $mapB[$label]) === []) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * @param  list<string>  $texts
+     * @return array<string, list<int>>
+     */
+    private static function extractSeriesIndices(array $texts): array
+    {
+        $aliases = ['pt' => 'part', 'ch' => 'chapter', 'ep' => 'episode', 'volume' => 'vol'];
+        $roman = ['I' => 1, 'II' => 2, 'III' => 3, 'IV' => 4, 'V' => 5, 'VI' => 6, 'VII' => 7, 'VIII' => 8, 'IX' => 9, 'X' => 10];
+        $out = [];
+
+        foreach ($texts as $text) {
+            if (trim($text) === '') {
+                continue;
+            }
+            if (preg_match_all('/\b(part|pt|chapter|ch|episode|ep|vol|volume|week|day|round|stage|season|level|step)\s*[:#.-]?\s*(\d+)\b/i', $text, $m, PREG_SET_ORDER)) {
+                foreach ($m as $hit) {
+                    $label = strtolower($hit[1]);
+                    $label = $aliases[$label] ?? $label;
+                    $out[$label][] = (int) $hit[2];
+                }
+            }
+            if (preg_match_all('/\b(Part|Chapter|Episode|Vol|Volume)\s+(II|III|IV|V|VI|VII|VIII|IX|X)\b/', $text, $rm, PREG_SET_ORDER)) {
+                foreach ($rm as $hit) {
+                    $label = strtolower($hit[1]);
+                    $label = $aliases[$label] ?? $label;
+                    $out[$label][] = $roman[$hit[2]];
+                }
+            }
+        }
+
+        foreach ($out as $k => $vals) {
+            $out[$k] = array_values(array_unique($vals));
+        }
+
+        return $out;
+    }
+
+    private static function urlSlugText(string $url): string
+    {
+        if ($url === '') {
+            return '';
+        }
+        $path = (string) parse_url($url, PHP_URL_PATH);
+
+        return str_replace(['/', '-', '_'], ' ', $path);
+    }
+
+    /**
+     * @param  list<string>  $numsA
+     * @param  list<string>  $numsB
+     */
+    private static function hasCompatibleNumbers(array $numsA, array $numsB, float $tolerance = 0.15): bool
+    {
+        if (array_intersect($numsA, $numsB) !== []) {
+            return true;
+        }
+
+        foreach ($numsA as $a) {
+            $va = (int) $a;
+            if ($va < 10 || ($va >= 1900 && $va <= 2099)) {
+                continue;
+            }
+            foreach ($numsB as $b) {
+                $vb = (int) $b;
+                if ($vb < 10 || ($vb >= 1900 && $vb <= 2099)) {
+                    continue;
+                }
+                if ((abs($va - $vb) / max($va, $vb)) <= $tolerance) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * 提取两个源标题共有的首字母大写专名锚点（用于捕捉跨改写换皮的同一人物/机构事件）。
+     *
+     * @param  list<string>  $extraStop
+     * @return list<string>
+     */
+    private static function sharedProperAnchors(string $titleA, string $titleB, array $extraStop = []): array
+    {
+        $stop = array_flip(array_merge(self::GENERIC_STOPWORDS, array_map('strtolower', $extraStop)));
+        $extract = static function (string $t) use ($stop): array {
+            $ascii = Str::ascii(str_replace(["\u{2018}", "\u{2019}", "'s", "'"], ["'", "'", '', ''], $t));
+            preg_match_all('/\b[A-Z][a-z]{3,}\b/u', $ascii, $m);
+            $anchors = [];
+            foreach ($m[0] as $word) {
+                $low = strtolower($word);
+                if (! isset($stop[$low])) {
+                    $anchors[$low] = true;
+                }
+            }
+
+            return array_keys($anchors);
+        };
+
+        return array_values(array_intersect($extract($titleA), $extract($titleB)));
     }
 }
