@@ -371,4 +371,71 @@ final class StockImageMatcherTest extends TestCase
             'climate'
         ));
     }
+
+    public function test_v266_safe_fallback_candidate_filters_scrolls_and_decorative_assets(): void
+    {
+        // 1. Round 5b 漏网案例：古旧卷轴/书页对非历史艺术书籍域一律拒绝
+        $this->assertFalse(StockImageMatcher::isSafeFallbackCandidate(
+            'Pages, training, a book, scroll',
+            'https://pixabay.com/photos/a-book-pages-scroll-paper-6213537/',
+            '',
+            ['itpro', 'software']
+        ));
+        $this->assertFalse(StockImageMatcher::isSafeFallbackCandidate(
+            'Pages, training, a book, scroll',
+            'https://pixabay.com/photos/a-book-pages-scroll-paper-6213537/',
+            '',
+            ['education']
+        ));
+        $this->assertFalse(StockImageMatcher::isSafeFallbackCandidate(
+            'parchment, old-book, calligraphy, vintage-paper',
+            'https://pixabay.com/photos/parchment-calligraphy-12345/',
+            '',
+            ['finance']
+        ));
+
+        // 强相关领域词（history / art / books / literature）对古旧书卷类合理放行
+        foreach (['history', 'art', 'books', 'literature'] as $allowedDomain) {
+            $this->assertTrue(
+                StockImageMatcher::isSafeFallbackCandidate(
+                    'Pages, training, a book, scroll',
+                    'https://pixabay.com/photos/a-book-pages-scroll-paper-6213537/',
+                    '',
+                    [$allowedDomain]
+                ),
+                "Expected antique/scroll fallback to be allowed for domain: {$allowedDomain}"
+            );
+        }
+
+        // 2. 装饰剪贴画、壁纸、排版文字、涂鸦与剪影一律拒绝
+        foreach ([
+            ['blue, texture, wallpaper', 'https://pixabay.com/photos/wallpaper-background-111/'],
+            ['clipart, icon, cartoon', 'https://pixabay.com/photos/cartoon-clipart-222/'],
+            ['abstract-swirl, colorful, background', 'https://pixabay.com/photos/abstract-swirl-333/'],
+            ['word-cloud, typography, lettering', 'https://pixabay.com/photos/word-cloud-typography-444/'],
+            ['graffiti, spray-paint, wall', 'https://pixabay.com/photos/graffiti-wall-555/'],
+            ['silhouette, shadow, dark', 'https://pixabay.com/photos/silhouette-666/'],
+        ] as [$tags, $url]) {
+            $this->assertFalse(
+                StockImageMatcher::isSafeFallbackCandidate($tags, $url, '', ['art']),
+                "Expected decorative asset to be rejected: {$tags}"
+            );
+        }
+
+        // 3. 干净通用场景图（办公 / 代码 / 风光 / 校园 / 医疗 / 厨房）全部放行
+        foreach ([
+            ['office, desk, laptop, workspace', 'https://pixabay.com/photos/office-desk-laptop-1001/', ['smallbiz']],
+            ['coding, developer, laptop, programming', 'https://pixabay.com/photos/developer-coding-laptop-1002/', ['tech']],
+            ['mountain, valley, landscape, river', 'https://pixabay.com/photos/mountain-valley-landscape-1003/', ['outdoors']],
+            ['student, classroom, university, campus', 'https://pixabay.com/photos/student-classroom-campus-1004/', ['education']],
+            ['doctor, hospital, clinic, stethoscope', 'https://pixabay.com/photos/doctor-hospital-clinic-1005/', ['health']],
+            ['kitchen, counter, cooking, vegetables', 'https://pixabay.com/photos/kitchen-cooking-counter-1006/', ['food']],
+            ['wooden, desk, chair, interior, daylight', 'https://pixabay.com/photos/wooden-desk-interior-1007/', []],
+        ] as [$tags, $url, $domainTokens]) {
+            $this->assertTrue(
+                StockImageMatcher::isSafeFallbackCandidate($tags, $url, '', $domainTokens),
+                "Expected clean general photo to pass fallback safety check: {$tags}"
+            );
+        }
+    }
 }

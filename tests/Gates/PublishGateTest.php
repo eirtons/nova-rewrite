@@ -460,7 +460,7 @@ class PublishGateTest extends TestCase
 
     public function test_v140_editorial_fourth_wall_regexes_with_positive_and_negative_counterexamples(): void
     {
-        $this->assertSame('1.7.0', Wordlists::RULES_VERSION);
+        $this->assertSame('1.8.0', Wordlists::RULES_VERSION);
         $gate = app(PublishGate::class);
 
         // 0. AI_CLICHES 移除裸 "but it does not" 误杀（#57 正常转折放行）
@@ -846,7 +846,7 @@ class PublishGateTest extends TestCase
 
     public function test_v170_residual_meta_narrative_regexes_with_positive_and_negative_counterexamples(): void
     {
-        $this->assertSame('1.7.0', Wordlists::RULES_VERSION);
+        $this->assertSame('1.8.0', Wordlists::RULES_VERSION);
         $gate = app(PublishGate::class);
 
         // 1. meta_article_possessive_ref (meta_outlet)
@@ -895,6 +895,48 @@ class PublishGateTest extends TestCase
         ] as $s) {
             $res = $gate->check(['title' => 'Cascade Trailheads and Museum Visiting Hours', 'body_html' => $this->cleanBody()."<p>{$s}</p>", 'min_words' => 100]);
             $this->assertTrue($res->passed(), "meta_guide_verbs false positive on: {$s}");
+        }
+    }
+
+    public function test_v180_p2_zero_false_positive_meta_narrative_regexes(): void
+    {
+        $this->assertSame('1.8.0', Wordlists::RULES_VERSION);
+        $gate = app(PublishGate::class);
+
+        // 1. meta_in_material (prompt_leak)
+        foreach ([
+            'A report cited in the material found that 93% of scale-up leaders say growth is outpacing employee enablement.',
+            'The figures listed in the source material cover three regional plants.',
+            'Several assumptions noted in the provided material lack a fiscal year.',
+            'Costs described in the source text were adjusted for inflation.',
+        ] as $s) {
+            $res = $gate->check(['title' => 'Scale-Up Growth Outpaces Employee Enablement', 'body_html' => $this->cleanBody()."<p>{$s}</p>", 'min_words' => 100]);
+            $this->assertContains('prompt_leak', array_column($res->issues, 'rule'), "meta_in_material should hit: {$s}");
+        }
+        foreach ([
+            'The alloy properties cited in the material safety data sheet matched our lab test.',
+            'Engineers compared the thermal resistance values reported in the material specification.',
+        ] as $s) {
+            $res = $gate->check(['title' => 'Alloy Thermal Resistance Lab Results', 'body_html' => $this->cleanBody()."<p>{$s}</p>", 'min_words' => 100]);
+            $this->assertTrue($res->passed(), "meta_in_material false positive on: {$s}");
+        }
+
+        // 2. meta_guide_places (meta_outlet)
+        foreach ([
+            'The guide places role-based access control and remote desktop on the Plus plan.',
+            'This guide puts hardware warranty exclusions ahead of routine maintenance schedules.',
+            'The guide frames quarterly audit checklists around supplier tier thresholds.',
+            'This guide organizes tax deduction brackets by filing status.',
+        ] as $s) {
+            $res = $gate->check(['title' => 'Endpoint Access Control and Plan Tiers', 'body_html' => $this->cleanBody()."<p>{$s}</p>", 'min_words' => 100]);
+            $this->assertContains('meta_outlet', array_column($res->issues, 'rule'), "meta_guide_places should hit: {$s}");
+        }
+        foreach ([
+            'The museum guide places visitors inside the main turbine hall before noon.',
+            'A quick-start guide puts safety warnings ahead of wiring diagrams.',
+        ] as $s) {
+            $res = $gate->check(['title' => 'Turbine Hall Tours and Safety Wiring', 'body_html' => $this->cleanBody()."<p>{$s}</p>", 'min_words' => 100]);
+            $this->assertTrue($res->passed(), "meta_guide_places false positive on: {$s}");
         }
     }
 }

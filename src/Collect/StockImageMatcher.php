@@ -16,6 +16,17 @@ final class StockImageMatcher
 {
     public const EXCLUDE_SUBJECT = '/\b(ai[- ]generated|digital ?art|digitalartist|composite|photomontage|montage|collage|mockup|fantasy|abstract|neon|cgi|surreal|fractal|futuristic|cartoon|clipart|anime|illustration|vector|3d render|drawing|sketch|painting|watercolor|comic|pixel art|logo|icon|flag|diagram|chart|graph|screenshot|silhouette|wallpaper|backgrounds|watermark|infographic|template|banner|poster|flyer|frame|border|copy[- ]?space|pooping|poop|toilets?|urinals?|gout|adwords|google[- ]grants|wise[- ]saying|quotes?|inscriptions?|greeting[- ]?cards?|kermit|covid[- ]?19|face[- ]?masks?|christmas[- ]?motif|take[- ]?down)\b/i';
 
+    /** 保底封面禁用纯装饰/排版/涂鸦特征（跨全垂类拦截，绝不作零空封面最后保底） */
+    private const FALLBACK_UNSAFE_DECORATIVE_PATTERN = '/\b(wallpapers?|abstract[- ]?swirl|cartoons?|clipart|word[- ]?clouds?|lettering|typography|graffiti|silhouettes?)\b/i';
+
+    /** 保底封面禁用古旧书卷/羊皮纸/书法特征（仅对历史/艺术/书籍/文学等强相关领域放行） */
+    private const FALLBACK_ANTIQUATED_PATTERN = '/\b(scrolls?|parchment|papyrus|old[- ]books?|antique[- ]papers?|vintage[- ]papers?|book[- ]pages?|calligraphy)\b/i';
+
+    /** @var list<string> */
+    private const FALLBACK_ANTIQUATED_ALLOW_DOMAINS = [
+        'history', 'art', 'arts', 'books', 'book', 'literature', 'museum', 'library', 'crafts', 'collectibles',
+    ];
+
     /** 在图库搜索中极易跑偏或无具象含义的泛词/停用词（含 12 个英文月份全称与高歧义弱词） */
     public const STOP_AND_AMBIGUOUS_WORDS = [
         'us', 'and', 'or', 'the', 'of', 'for', 'in', 'on', 'to', 'a', 'an', 'with', 'from', 'into', 'every', 'your',
@@ -533,6 +544,42 @@ final class StockImageMatcher
         }
 
         return ! self::violatesCrossDomainGuard(trim($tags.' '.$sourceUrl), $domainTokens);
+    }
+
+    /**
+     * 零空封面最后保底安全校验：先执行常规黑名单与跨领域守卫，
+     * 再过滤明显偏题/古旧/装饰性、不适合作为通用保底封面的视觉特征（强相关历史/艺术/书籍/文学域对古旧书卷类合理放行）。
+     *
+     * @param  list<string>  $domainTokens
+     */
+    public static function isSafeFallbackCandidate(string $tags, string $sourceUrl, string $author = '', array $domainTokens = []): bool
+    {
+        if (! self::passesIngestionGuards($tags, $sourceUrl, $author, $domainTokens)) {
+            return false;
+        }
+
+        $normalized = strtolower(trim(str_replace(['-', '_'], ' ', $tags).' '.self::extractUrlWords($sourceUrl)));
+        if ($normalized === '') {
+            return true;
+        }
+
+        if (preg_match(self::FALLBACK_UNSAFE_DECORATIVE_PATTERN, $normalized) === 1) {
+            return false;
+        }
+
+        if (preg_match(self::FALLBACK_ANTIQUATED_PATTERN, $normalized) === 1) {
+            $domainSet = array_flip(array_map('strtolower', $domainTokens));
+            foreach (self::FALLBACK_ANTIQUATED_ALLOW_DOMAINS as $allowWord) {
+                $stem = self::simpleStem($allowWord);
+                if (isset($domainSet[$allowWord]) || ($stem !== '' && isset($domainSet[$stem]))) {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        return true;
     }
 
     /** @return list<string> */
