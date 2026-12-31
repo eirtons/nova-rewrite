@@ -213,6 +213,17 @@ class PublishGate
      */
     public function check(array $draft): GateResult
     {
+        return $this->checkWithResults($draft);
+    }
+
+    /**
+     * 复用同一稿件的原创度结果。宿主已有专属数字核验时可仅关闭通用核验，保留事实原文供其余规则使用。
+     * 两项参数均由调用方显式传入，不能由模型生成的稿件字段控制。
+     *
+     * @param  array{metrics: array, issues: list<array<string, mixed>>}|null  $originality
+     */
+    public function checkWithResults(array $draft, ?array $originality = null, bool $checkNumbers = true): GateResult
+    {
         $config = $this->config ?? new ContentConfig;
         $rules = $this->rules ?? new RuleSet;
         $cfg = $config->gates();
@@ -268,7 +279,7 @@ class PublishGate
         }
 
         // 数字核对
-        if (isset($draft['facts_text']) && $draft['facts_text'] !== '' && $rules->isEnabled('number_check')) {
+        if ($checkNumbers && isset($draft['facts_text']) && $draft['facts_text'] !== '' && $rules->isEnabled('number_check')) {
             foreach (($this->numberCheck ?? new NumberCheck)->issues($title."\n".$dek."\n".$body, (string) $draft['facts_text']) as $msg) {
                 $issues[] = $this->issue('number_check', $msg);
             }
@@ -291,8 +302,8 @@ class PublishGate
 
         // 原创度与单篇自重复
         $metrics = ['word_count' => $wordCount, 'rules_version' => $rules->version()];
-        if (! empty($draft['sources']) || ! empty($draft['site_texts']) || $rules->isEnabled('repeat_8gram')) {
-            $orig = ($this->originalityGate ?? new OriginalityGate($config, $rules))->check(
+        if ($originality !== null || ! empty($draft['sources']) || ! empty($draft['site_texts']) || $rules->isEnabled('repeat_8gram')) {
+            $orig = $originality ?? ($this->originalityGate ?? new OriginalityGate($config, $rules))->check(
                 $title,
                 $body,
                 (array) ($draft['sources'] ?? []),
@@ -302,6 +313,9 @@ class PublishGate
             $metrics = array_merge($metrics, $orig['metrics']);
             foreach ($orig['issues'] as $oi) {
                 $extra = [];
+                if (isset($oi['detail'])) {
+                    $extra['detail'] = (string) $oi['detail'];
+                }
                 if (! empty($oi['sentence'])) {
                     $extra['sentence'] = (string) $oi['sentence'];
                 }

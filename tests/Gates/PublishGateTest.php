@@ -22,6 +22,38 @@ class PublishGateTest extends TestCase
             .'<p>Utility engineers scheduled transformer upgrades across three substations before winter demand peaks arrive. Procurement filings list switchgear deliveries over the next two quarters while fiber telemetry links undergo final commissioning.</p>';
     }
 
+    public function test_prechecked_draft_reuses_originality_and_keeps_other_checks(): void
+    {
+        $orig = new class extends OriginalityGate
+        {
+            public function check(string $title, string $bodyHtml, array $sources, array $allowedQuotes = [], array $siteTexts = []): array
+            {
+                throw new \LogicException('不应重复执行原创度检查');
+            }
+        };
+        $draft = [
+            'title' => 'Regional Operators Open 9234 Charging Bays',
+            'body_html' => $this->cleanBody(),
+            'min_words' => 900,
+            'facts_text' => 'Two bays.',
+            'checkNumbers' => false,
+        ];
+        $gate = new PublishGate(null, null, null, $orig);
+        $result = $gate->checkWithResults($draft, [
+            'metrics' => ['sample' => 42],
+            'issues' => [['type' => 'overlap_sentence', 'detail' => '重复', 'fix' => '改写', 'sentence' => 'A sample.', 'matched' => 'sample']],
+        ], checkNumbers: false);
+
+        $this->assertSame(42, $result->metrics['sample']);
+        $this->assertTrue($result->rejected());
+        $this->assertNotContains('number_check', array_column($result->issues, 'rule'));
+        $issue = collect($result->issues)->sole('rule', 'overlap_sentence');
+        $this->assertSame('重复', $issue['detail']);
+        $this->assertSame('A sample.', $issue['sentence']);
+        $this->assertSame('sample', $issue['matched']);
+        $this->assertContains('number_check', array_column((new PublishGate)->check($draft)->issues, 'rule'));
+    }
+
     public function test_passes_clean_article(): void
     {
         $result = app(PublishGate::class)->check([

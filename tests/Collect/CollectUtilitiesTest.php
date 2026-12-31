@@ -25,6 +25,47 @@ class CollectUtilitiesTest extends TestCase
         Fetch::validate('http://127.0.0.1/admin', ['127.0.0.1']);
     }
 
+    public function test_batch_rate_limit_applies_to_single_fetch_by_domain(): void
+    {
+        Fetch::recordRateLimit('https://www.test.example/rss', '1200');
+        $this->assertTrue(Fetch::coolingDown('https://test.example/page'));
+        $this->assertFalse(Fetch::coolingDown('https://other.example/page'));
+        $this->travel(1201)->seconds();
+        $this->assertFalse(Fetch::coolingDown('https://test.example/page'));
+    }
+
+    public function test_existing_document_uses_same_title_and_word_budget_as_raw_html(): void
+    {
+        $html = '<h1>Heading</h1><article class="newsletter"><div class="blueconic-article__wrapper">'
+            .'<p>Sign up for a magazine.</p></div><p>One two three four five six seven eight.</p></article>';
+        $dom = new \DOMDocument;
+        $dom->loadHTML($html);
+        $reader = app(PageText::class);
+        $result = $reader->parseDocument($dom, 4, 5);
+        $this->assertSame(['text' => 'One two three four five', 'title' => 'Heading'], $result);
+        $this->assertSame($result, $reader->parse($html, 4, 5));
+    }
+
+    public function test_raw_entries_keep_future_date_and_full_url_without_changing_normalized_feed(): void
+    {
+        $url = 'https://example.org/'.str_repeat('a', 700);
+        $date = now()->addDay()->toRfc2822String();
+        $xml = "<rss><channel><item><title>Example</title><link>{$url}</link><pubDate>{$date}</pubDate></item></channel></rss>";
+        $reader = app(FeedReader::class);
+        $raw = iterator_to_array($reader->rawEntries($xml))[0];
+        $this->assertSame($url, $raw['url']);
+        $this->assertTrue($raw['date']->isFuture());
+        $item = $reader->parse($xml)[0];
+        $this->assertSame(690, strlen($item['url']));
+        $this->assertFalse($item['date']->isFuture());
+
+        $xml = '<rss xmlns:content="http://purl.org/rss/1.0/modules/content/"><channel>'
+            .'<item><title>A</title><link>https://example.org/a</link><description>Same</description></item>'
+            .'<item><description>Same</description><content:encoded>Same</content:encoded></item></channel></rss>';
+        $this->assertSame(['', 'Same'], array_column(iterator_to_array($reader->rawEntries($xml)), 'content'));
+        $this->assertSame('Same', $reader->parse($xml)[0]['content']);
+    }
+
     public function test_feed_reader_parses_rss_and_atom_with_unescaped_ampersand(): void
     {
         $rss = <<<'XML'

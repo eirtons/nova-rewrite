@@ -58,6 +58,12 @@ class Fetch
         return Cache::has('nova_rewrite:source_cooldown:'.self::domain($url));
     }
 
+    /** 并发采集与单次请求共享域名冷却。 */
+    public static function recordRateLimit(string $url, ?string $retryAfter): void
+    {
+        Cache::put('nova_rewrite:source_cooldown:'.self::domain($url), true, self::retryDelay($retryAfter));
+    }
+
     public static function userAgent(): string
     {
         $base = rtrim((string) config('app.url'), '/');
@@ -97,7 +103,7 @@ class Fetch
         $connectTimeout = max(1, (int) ($options['connect_timeout'] ?? 8));
         $maxBytes = max(1024, (int) ($options['max_bytes'] ?? 8 * 1024 * 1024));
         $maxRedirects = max(0, (int) ($options['max_redirects'] ?? 5));
-        $userAgent = trim((string) ($options['user_agent'] ?? '')) ?: self::userAgent();
+        $userAgent = trim((string) ($options['user_agent'] ?? '')) ?: static::userAgent();
         $proxy = trim((string) ($options['proxy'] ?? ''));
         $selectTimeout = max(0.05, (float) ($options['select_timeout'] ?? 0.5));
         $headers = $options['headers'] ?? [
@@ -178,7 +184,7 @@ class Fetch
         $connectTimeout = max(1, (int) ($options['connect_timeout'] ?? 8));
         $maxBytes = max(1024, (int) ($options['max_bytes'] ?? 8 * 1024 * 1024));
         $maxRedirects = max(0, (int) ($options['max_redirects'] ?? 5));
-        $userAgent = trim((string) ($options['user_agent'] ?? '')) ?: self::userAgent();
+        $userAgent = trim((string) ($options['user_agent'] ?? '')) ?: static::userAgent();
         $proxy = trim((string) ($options['proxy'] ?? ''));
         $retrySleep = (bool) ($options['retry_sleep'] ?? ! app()->runningUnitTests());
         $headers = $options['headers'] ?? [
@@ -310,10 +316,10 @@ class Fetch
             $r = $this->sendWithHttp2Fallback($url, $options);
 
             if ($r->status() === 429) {
-                Cache::put('nova_rewrite:source_cooldown:'.self::domain($url), true, self::retryDelay($r->header('Retry-After')));
+                self::recordRateLimit($url, $r->header('Retry-After'));
             }
             if ($r->redirect() && $r->header('Location')) {
-                $url = self::resolve($url, $r->header('Location'));
+                $url = static::resolve($url, $r->header('Location'));
 
                 continue;
             }
@@ -334,7 +340,7 @@ class Fetch
     private function sendWithHttp2Fallback(string $url, array $options): \Illuminate\Http\Client\Response
     {
         try {
-            return Http::withUserAgent(self::userAgent())
+            return Http::withUserAgent(static::userAgent())
                 ->withoutRedirecting()
                 ->withOptions($options)
                 ->connectTimeout(5)
@@ -353,7 +359,7 @@ class Fetch
             }
             $options['curl'] = ($options['curl'] ?? []) + [CURLOPT_HTTP_VERSION => CURL_HTTP_VERSION_1_1];
 
-            return Http::withUserAgent(self::userAgent())
+            return Http::withUserAgent(static::userAgent())
                 ->withoutRedirecting()
                 ->withOptions($options)
                 ->connectTimeout(5)

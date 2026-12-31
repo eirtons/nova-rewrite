@@ -32,10 +32,9 @@ class FeedReader
      */
     public function parse(string $body): array
     {
-        $xml = $this->parseXml($this->cleanXmlContent($body));
         $items = [];
 
-        foreach ($this->rawItems($xml) as $item) {
+        foreach ($this->rawEntries($body) as $item) {
             $url = trim((string) ($item['url'] ?? ''));
             $title = Str::limit(trim(html_entity_decode(strip_tags((string) ($item['title'] ?? '')), ENT_QUOTES | ENT_HTML5)), 480, '');
             if ($url === '' || $title === '') {
@@ -47,9 +46,9 @@ class FeedReader
                 'url' => Str::limit($url, 690, ''),
                 'title' => $title,
                 'summary' => Str::limit(trim(html_entity_decode(strip_tags((string) ($item['summary'] ?? '')), ENT_QUOTES | ENT_HTML5)), 2000, ''),
-                'content' => trim((string) ($item['content'] ?? '')),
+                'content' => trim($item['content'] !== '' ? $item['content'] : $item['summary']),
                 'images' => $item['images'],
-                'date' => $item['date'],
+                'date' => $item['date']?->min(Carbon::now()),
             ];
         }
 
@@ -92,21 +91,24 @@ class FeedReader
         }
     }
 
-    /** @return iterable<array{guid: ?string, url: ?string, title: ?string, summary: ?string, content: string, images: list<string>, date: ?Carbon}> */
-    private function rawItems(SimpleXMLElement $xml): iterable
+    /** 保留长链接与原始发布时间。content 仅含明确提供的正文，不用摘要补齐。
+     *
+     * @return iterable<array{guid: ?string, url: ?string, title: ?string, summary: ?string, content: string, images: list<string>, date: ?Carbon}>
+     */
+    public function rawEntries(string $body): iterable
     {
+        $xml = $this->parseXml($this->cleanXmlContent($body));
         foreach ($xml->channel->item ?? [] as $item) {
             $summary = (string) $item->description;
             $encoded = (string) ($item->children('content', true)->encoded ?? '');
-            $content = $encoded !== '' ? $encoded : $summary;
 
             yield [
                 'guid' => ((string) $item->guid) ?: null,
                 'url' => trim((string) $item->link) ?: null,
                 'title' => (string) $item->title,
                 'summary' => $summary,
-                'content' => $content,
-                'images' => $this->extractImages($item, $content, $summary),
+                'content' => $encoded,
+                'images' => $this->extractImages($item, $encoded, $summary),
                 'date' => $this->date((string) ($item->pubDate ?: $item->children('dc', true)->date)),
             ];
         }
@@ -120,7 +122,7 @@ class FeedReader
                 }
             }
             $summary = (string) ($entry->summary ?: $entry->content);
-            $content = (string) ($entry->content ?: $entry->summary);
+            $content = (string) $entry->content;
 
             yield [
                 'guid' => ((string) $entry->id) ?: null,
@@ -212,7 +214,7 @@ class FeedReader
     private function date(string $value): ?Carbon
     {
         try {
-            return $value !== '' ? Carbon::parse($value)->min(Carbon::now()) : null;
+            return $value !== '' ? Carbon::parse($value) : null;
         } catch (Throwable) {
             return null;
         }

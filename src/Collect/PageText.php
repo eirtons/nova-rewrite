@@ -26,6 +26,17 @@ class PageText
         libxml_use_internal_errors(true);
         $dom->loadHTML('<?xml encoding="UTF-8">'.$html, LIBXML_NONET);
         libxml_clear_errors();
+
+        return $this->parseDocument($dom, $minWords, $maxWords);
+    }
+
+    /**
+     * 复用宿主已经加载的 DOM。提取会移除导航并转写表格，请先完成其他读取。
+     *
+     * @return array{text: ?string, title: string}
+     */
+    public function parseDocument(DOMDocument $dom, int $minWords = self::MIN_WORDS, int $maxWords = self::MAX_WORDS): array
+    {
         $xpath = new DOMXPath($dom);
 
         $title = trim((string) preg_replace('/\s+/u', ' ', (string) $xpath->evaluate('string(//h1)')))
@@ -44,7 +55,7 @@ class PageText
         ];
     }
 
-    private function truncate(string $text, int $max): string
+    public function truncate(string $text, int $max): string
     {
         $out = [];
         $count = 0;
@@ -132,7 +143,7 @@ class PageText
 
         for ($el = $node; $el instanceof DOMElement && ! $el->isSameNode($scope); $el = $el->parentNode) {
             $marker = $el->getAttribute('class').' '.$el->getAttribute('aria-label').' '.$el->getAttribute('id');
-            if (preg_match('/(?:^|[\s_-])(?:newsletter|subscribe|subscription|signup|cta|promo|advert|sidebar|comment|related)(?:[\s_-]|$)/i', $marker) === 1
+            if (preg_match('/(?:^|[\s_-])(?:newsletter|subscribe|subscription|signup|cta|preferred-sources?|promo|advert|blueconic|sidebar|comment|related)(?:[\s_-]|$)/i', $marker) === 1
                 && str_word_count((string) $el->textContent) < $scopeWords / 2) {
                 return true;
             }
