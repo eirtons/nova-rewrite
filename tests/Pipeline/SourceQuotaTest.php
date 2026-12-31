@@ -55,5 +55,38 @@ class SourceQuotaTest extends TestCase
 
         $this->assertSame([3, 4], $plan['keep']);
         $this->assertSame([2, 1], $plan['prune']);
+        $this->assertSame([2 => 3, 1 => 3], $plan['redirect_map']);
+    }
+
+    public function test_plan_prune_builds_redirect_map_to_strongest_kept_article(): void
+    {
+        // perSource=2 时同源保留前 2 篇，但被淘汰稿仍统一指向同组最强的保留稿（10）
+        $multiPerSource = SourceQuota::planPrune([
+            ['id' => 12, 'source_keys' => ['s1'], 'timestamp' => 100],
+            ['id' => 11, 'source_keys' => ['s1'], 'timestamp' => 200],
+            ['id' => 10, 'source_keys' => ['s1'], 'timestamp' => 300],
+            ['id' => 13, 'source_keys' => [], 'timestamp' => 50],
+        ], perSource: 2);
+
+        $this->assertSame([10, 11, 13], $multiPerSource['keep']);
+        $this->assertSame([12], $multiPerSource['prune']);
+        $this->assertSame([12 => 10], $multiPerSource['redirect_map']);
+
+        // 被淘汰稿命中多个已满来源时，不受 source_keys 顺序影响，确定性指向全局最强的保留稿（20）
+        $multiKeyOverlap = SourceQuota::planPrune([
+            ['id' => 20, 'source_keys' => ['s1', 's3'], 'timestamp' => 300],
+            ['id' => 21, 'source_keys' => ['s2', 's4'], 'timestamp' => 200],
+            ['id' => 22, 'source_keys' => ['s2', 's1'], 'timestamp' => 100],
+        ], perSource: 1);
+
+        $this->assertSame([20, 21], $multiKeyOverlap['keep']);
+        $this->assertSame([22], $multiKeyOverlap['prune']);
+        $this->assertSame([22 => 20], $multiKeyOverlap['redirect_map']);
+
+        // 空输入返回空结构
+        $this->assertSame(
+            ['keep' => [], 'prune' => [], 'redirect_map' => []],
+            SourceQuota::planPrune([]),
+        );
     }
 }

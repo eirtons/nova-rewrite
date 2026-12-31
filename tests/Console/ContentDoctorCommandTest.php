@@ -6,6 +6,7 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
+use Inova\NovaAdmin\Concerns\RecordsGoneOnDelete;
 use Inova\NovaRewrite\Concerns\HasArticleStatus;
 use Inova\NovaRewrite\Enums\ArticleStatus;
 use Inova\NovaRewrite\Tests\TestCase;
@@ -93,6 +94,40 @@ class ContentDoctorCommandTest extends TestCase
             ->expectsOutputToContain('脏值：gone, held。')
             ->assertFailed();
     }
+
+    public function test_warns_non_blocking_when_has_article_status_model_lacks_records_gone_on_delete(): void
+    {
+        // 使用 HasArticleStatus 但未挂 RecordsGoneOnDelete：输出 warn 提示，但普通与 --strict 均不改变退出码
+        $this->artisan('content:doctor', [
+            '--model' => DoctorTraitArticle::class,
+        ])
+            ->expectsOutputToContain(RecordsGoneOnDelete::class)
+            ->assertSuccessful();
+
+        $this->artisan('content:doctor', [
+            '--model' => DoctorTraitArticle::class,
+            '--strict' => true,
+        ])
+            ->expectsOutputToContain(RecordsGoneOnDelete::class)
+            ->assertSuccessful();
+
+        // 已同时挂载 HasArticleStatus + RecordsGoneOnDelete：不输出该提示
+        $this->artisan('content:doctor', [
+            '--model' => DoctorGovernedArticle::class,
+            '--strict' => true,
+        ])
+            ->expectsOutputToContain('HasArticleStatus + ArticleStatus')
+            ->doesntExpectOutputToContain(RecordsGoneOnDelete::class)
+            ->assertSuccessful();
+
+        // 仅做 ArticleStatus cast、未引入 HasArticleStatus：不输出该提示
+        $this->artisan('content:doctor', [
+            '--model' => DoctorCastOnlyArticle::class,
+            '--strict' => true,
+        ])
+            ->doesntExpectOutputToContain(RecordsGoneOnDelete::class)
+            ->assertSuccessful();
+    }
 }
 
 class DoctorTraitArticle extends Model
@@ -102,6 +137,21 @@ class DoctorTraitArticle extends Model
     protected $table = 'doctor_articles';
 
     public $timestamps = false;
+}
+
+class DoctorGovernedArticle extends Model
+{
+    use HasArticleStatus;
+    use RecordsGoneOnDelete;
+
+    protected $table = 'doctor_articles';
+
+    public $timestamps = false;
+
+    public function urlGovernancePath(): ?string
+    {
+        return '/articles/'.$this->getKey();
+    }
 }
 
 class DoctorCastOnlyArticle extends Model

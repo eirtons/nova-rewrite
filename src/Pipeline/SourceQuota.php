@@ -7,7 +7,7 @@ use Inova\NovaRewrite\Support\UrlNormalizer;
 /**
  * 单源多文硬上限与确定性去重计算器（零业务表依赖）：
  * - 事前拦截（canUse / filterAvailable / record）：结合 UrlNormalizer 规范化 URL，强制限制同栏目与全站衍生篇数；
- * - 事后精简规划（planPrune）：按 [关联来源数 DESC, 时间戳 DESC, id DESC] 确定性输出 keep/prune ID 列表。
+ * - 事后精简规划（planPrune）：按 [关联来源数 DESC, 时间戳 DESC, id DESC] 确定性输出 keep/prune ID 列表及 redirect_map 合并映射。
  */
 class SourceQuota
 {
@@ -29,7 +29,10 @@ class SourceQuota
     }
 
     /**
-     * 载入既有选题/已发文章的引用记录，用于事前统计。
+     * 载入既有选题/文章的引用记录，用于事前统计。
+     *
+     * 流水线口径：已下线（Archived）稿件的防重采靠上游 WorkStatus 或将对应历史来源纳入本方法拦截，
+     * 但必须排除出 PublishGate 近期句式样本、OriginalityGate 自重合语料及站内互链白名单。
      *
      * @param  iterable<array{section: string|int, urls: list<string>}>  $existing
      */
@@ -92,11 +95,16 @@ class SourceQuota
     }
 
     /**
-     * 事后同源冗余文章精简规划（纯算法，数据库删除由宿主在事务内完成）。
+     * 事后同源冗余文章精简规划（纯算法，数据库写入与退场由宿主在事务内完成）。
      * 保留优先级：关联来源数更多 > 发布时间更新 > id 更大。
      *
+     * 退场指引：
+     * - 已公开发布的同源冗余稿优先按 redirect_map（prune_id => keep_id）交由 nova-admin
+     *   UrlGovernance 做 301 合并，避免直接删库丢失权重；
+     * - 从未发布草稿仍可直接删除。
+     *
      * @param  list<array{id: int, source_keys: list<string|int>, timestamp?: int}>  $articles
-     * @return array{keep: list<int>, prune: list<int>}
+     * @return array{keep: list<int>, prune: list<int>, redirect_map: array<int, int>}
      */
     public static function planPrune(array $articles, int $perSource = 1): array
     {
@@ -116,38 +124,49 @@ class SourceQuota
         });
 
         $keptCounts = [];
+        $primaryKeptBySource = [];
+        $keptRank = [];
         $keep = [];
         $prune = [];
+        $redirectMap = [];
 
-        foreach ($articles as $article) {
+        foreach ($articles as $rank => $article) {
             $id = (int) $article['id'];
             $keys = array_values(array_unique(array_map('strval', (array) ($article['source_keys'] ?? []))));
             if ($keys === []) {
                 $keep[] = $id;
+                $keptRank[$id] = $rank;
 
                 continue;
             }
 
-            $exceeds = false;
+            $targetId = null;
             foreach ($keys as $key) {
                 if (($keptCounts[$key] ?? 0) >= $perSource) {
-                    $exceeds = true;
-                    break;
+                    $candidateId = $primaryKeptBySource[$key];
+                    if ($targetId === null || $keptRank[$candidateId] < $keptRank[$targetId]) {
+                        $targetId = $candidateId;
+                    }
                 }
             }
 
-            if ($exceeds) {
+            if ($targetId !== null) {
                 $prune[] = $id;
+                $redirectMap[$id] = $targetId;
 
                 continue;
             }
 
             $keep[] = $id;
+            $keptRank[$id] = $rank;
             foreach ($keys as $key) {
                 $keptCounts[$key] = ($keptCounts[$key] ?? 0) + 1;
+                if (! isset($primaryKeptBySource[$key])) {
+                    $primaryKeptBySource[$key] = $id;
+                }
             }
         }
 
-        return ['keep' => $keep, 'prune' => $prune];
+        return ['keep' => $keep, 'prune' => $prune, 'redirect_map' => $redirectMap];
     }
 }

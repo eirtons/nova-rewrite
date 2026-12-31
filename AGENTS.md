@@ -1,6 +1,6 @@
 # AGENTS.md
 
-`inova/nova-rewrite` 是多站点复用的通用内容改写与采集内核 Composer 包（PHP `~8.2.0` + Laravel 12 + Filament 5 + `inova/nova-admin ^2.12` + Orchestra Testbench 10）。**只收 100% 通用能力**，不建表、不跑迁移、不注册前台路由、不内置垂类业务或真实密钥。
+`inova/nova-rewrite` 是多站点复用的通用内容改写与采集内核 Composer 包（PHP `~8.2.0` + Laravel 12 + Filament 5 + `inova/nova-admin ^2.19.0` + Orchestra Testbench 10）。**只收 100% 通用能力**，不建表、不跑迁移、不注册前台路由、不内置垂类业务或真实密钥。
 
 > 凡测试已守住的契约（规则正则与防误报样本、`ArticleStatus`/`WorkStatus` 枚举、`HasArticleStatus` Trait、`content:doctor --strict/--check-db`、`NumberCheck`、`OriginalityGate`、`UrlNormalizer`、`ArticleRenderer`、`HtmlAssembler`、`SourceQuota`、`StockImageClient`/`StockImageProcessor`、`Fetch`/`FeedReader`/`PageText`、5 阶段 Prompt 静态性与去垂类词防线、`content:install` 防覆盖等），直接跑 `vendor/bin/phpunit` 验证，不在此重复。
 
@@ -21,7 +21,8 @@
 
 4. **运行模式与单源上限**
    - 过审稿件统一即时发布（已自 v2.0.0 移除库存缓释队列）；`paused`（暂停自动写稿）开启后停止自动采集与写稿；`fast_fill`（快速写稿）未在后台或 `.env` 覆盖时全环境默认关闭（`false`），且仅跳过节奏/配额限制、**永不跳过质量门禁**。
-   - `SourceQuota`（默认同栏 `1` / 全站 `2`）必须先经 `UrlNormalizer::normalize()` 规范化 URL 再计数，防带追踪参数或尾斜杠差异绕过上限。
+   - `SourceQuota`（默认同栏 `1` / 全站 `2`）必须先经 `UrlNormalizer::normalize()` 规范化 URL 再计数，防带追踪参数或尾斜杠差异绕过上限；`planPrune()` 同步输出 `redirect_map`（`prune_id => keep_id`），已公开发布的同源冗余稿优先交由 `nova-admin` `UrlGovernance` 做 301 合并而非直接删库。
+   - 已下线（`Archived`）稿件流水线口径：防重采靠上游 `WorkStatus` / `SourceQuota` 拦截，但必须排除出 `PublishGate` 近期句式样本、`OriginalityGate` 自重合语料及站内互链白名单。
 
 5. **联调、提交与验收**
    - 本地联调站：`~/novacode/nova-package-demo`（`compose.yaml` bind mount 到容器 `vendor/inova/nova-rewrite`，改包源码容器内实时生效）；测试前跑 `vendor/bin/phpunit` 全绿，不放宽断言。

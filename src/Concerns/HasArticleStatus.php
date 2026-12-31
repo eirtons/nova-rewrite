@@ -11,7 +11,9 @@ use Inova\NovaRewrite\Enums\ArticleStatus;
  * 轻量文章状态契约 Trait（供宿主自定义 Article Model 引入）：
  * - 自动将 status cast 为 ArticleStatus（3 态）、published_at cast 为 datetime；
  * - 统一 scopePublished / isLive 口径，并与 nova-admin 的 RecordsGoneOnDelete 天然联动；
- * - 宿主可按需覆写 articleStatusColumn() / articlePublishedAtColumn() 兼容历史列名（如 publish_time）。
+ * - 宿主可按需覆写 articleStatusColumn() / articlePublishedAtColumn() 兼容历史列名（如 publish_time）；
+ * - 流水线口径：已下线（Archived，含 301/410 退场）稿件防重采应靠上游 WorkStatus / SourceQuota 拦截，
+ *   但必须排除出 PublishGate 近期句式样本、OriginalityGate 自重合语料及站内互链白名单。
  */
 trait HasArticleStatus
 {

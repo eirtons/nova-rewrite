@@ -6,6 +6,7 @@ use Illuminate\Console\Command;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
+use Inova\NovaAdmin\Concerns\RecordsGoneOnDelete;
 use Inova\NovaRewrite\Concerns\HasArticleStatus;
 use Inova\NovaRewrite\Enums\ArticleStatus;
 use Inova\NovaRewrite\Pipeline\AiClient;
@@ -68,6 +69,10 @@ class ContentDoctorCommand extends Command
             }
         }
 
+        if ($articleCheck['advisory'] !== null) {
+            $this->warn($articleCheck['advisory']);
+        }
+
         if (isset($dbCheck) && $dbCheck['error'] !== null) {
             $this->error($dbCheck['error']);
         }
@@ -78,7 +83,7 @@ class ContentDoctorCommand extends Command
     /**
      * 零 DB 静态检查宿主文章模型是否已对齐 ArticleStatus 契约。
      *
-     * @return array{ok: bool, label: string, warning: ?string, model: ?Model}
+     * @return array{ok: bool, label: string, warning: ?string, advisory: ?string, model: ?Model}
      */
     protected function inspectArticleStatusContract(): array
     {
@@ -92,6 +97,7 @@ class ContentDoctorCommand extends Command
                     'ok' => false,
                     'label' => "模型无效（{$modelClass}）",
                     'warning' => "指定的文章模型 {$modelClass} 不存在或不是 Eloquent Model。",
+                    'advisory' => null,
                     'model' => null,
                 ];
             }
@@ -100,6 +106,7 @@ class ContentDoctorCommand extends Command
                 'ok' => true,
                 'label' => '跳过（未检测到 App\\Models\\Article）',
                 'warning' => null,
+                'advisory' => null,
                 'model' => null,
             ];
         }
@@ -108,8 +115,13 @@ class ContentDoctorCommand extends Command
         $model = new $modelClass;
         $statusColumn = method_exists($model, 'articleStatusColumn') ? (string) $model->articleStatusColumn() : 'status';
         $casts = $model->getCasts();
-        $usesTrait = in_array(HasArticleStatus::class, class_uses_recursive($modelClass), true);
+        $traits = class_uses_recursive($modelClass);
+        $usesTrait = in_array(HasArticleStatus::class, $traits, true);
+        $usesGoneOnDelete = in_array(RecordsGoneOnDelete::class, $traits, true);
         $hasEnumCast = ($casts[$statusColumn] ?? null) === ArticleStatus::class;
+        $advisory = ($usesTrait && ! $usesGoneOnDelete)
+            ? "{$modelClass} 使用了 HasArticleStatus 但未挂载 ".RecordsGoneOnDelete::class.'；已公开文章若被直接删除不会自动记录 410，建议挂载该 Trait 或统一走 nova-admin UrlGovernance 退场。'
+            : null;
 
         if ($hasEnumCast) {
             return [
@@ -118,6 +130,7 @@ class ContentDoctorCommand extends Command
                     ? "已合规（{$modelClass}：HasArticleStatus + ArticleStatus）"
                     : "已合规（{$modelClass}：ArticleStatus cast）",
                 'warning' => null,
+                'advisory' => $advisory,
                 'model' => $model,
             ];
         }
@@ -126,6 +139,7 @@ class ContentDoctorCommand extends Command
             'ok' => false,
             'label' => "未对齐（{$modelClass}::{$statusColumn} 未使用 ArticleStatus）",
             'warning' => "{$modelClass} 的 {$statusColumn} 尚未 cast 为 ".ArticleStatus::class.'；建议引入 HasArticleStatus Trait 统一 3 态契约。',
+            'advisory' => $advisory,
             'model' => $model,
         ];
     }
