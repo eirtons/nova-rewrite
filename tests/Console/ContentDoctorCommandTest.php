@@ -25,6 +25,30 @@ class ContentDoctorCommandTest extends TestCase
         });
     }
 
+    public function test_strict_static_check_never_queries_database_or_database_cache(): void
+    {
+        config(['cache.default' => 'database']);
+        $queries = [];
+        DB::connection()->beforeExecuting(function ($sql) use (&$queries) {
+            $queries[] = $sql;
+        });
+
+        $this->artisan('content:doctor --strict')
+            ->expectsOutputToContain('未检查')
+            ->assertSuccessful();
+        $this->assertSame([], $queries);
+    }
+
+    public function test_explicit_database_check_reports_unavailable_cache_without_sql(): void
+    {
+        config(['cache.default' => 'database']);
+        DB::connection()->beforeExecuting(fn () => throw new \PDOException('private SQL'));
+        $this->artisan('content:doctor --check-db')
+            ->expectsOutputToContain('数据库或缓存不可用')
+            ->doesntExpectOutputToContain('private SQL')
+            ->assertFailed();
+    }
+
     public function test_skips_article_contract_when_no_article_model_exists(): void
     {
         $this->artisan('content:doctor')

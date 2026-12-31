@@ -40,6 +40,7 @@ class ContentConfig
 
     public function __construct(
         private readonly ?SiteConfigService $siteConfig = null,
+        private readonly bool $useDatabase = true,
     ) {}
 
     public function get(string $key, mixed $default = null): mixed
@@ -137,7 +138,7 @@ class ContentConfig
 
     private function readDb(string $key): mixed
     {
-        return $this->store()->get(self::DB_PREFIX.$key);
+        return $this->useDatabase ? $this->store()->get(self::DB_PREFIX.$key) : null;
     }
 
     private function castValue(mixed $value, ?string $type): mixed

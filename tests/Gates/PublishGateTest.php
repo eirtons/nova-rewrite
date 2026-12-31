@@ -12,6 +12,20 @@ use Inova\NovaRewrite\Tests\TestCase;
 
 class PublishGateTest extends TestCase
 {
+    public function test_revision_issues_keep_distinct_matched_context(): void
+    {
+        $issue = ['rule' => 'overlap', 'type' => 'copy', 'fix' => 'rewrite', 'sentence' => 'abc def'];
+        $expected = ['rule' => 'overlap', 'problem' => 'rewrite', 'sentence' => 'abc def'];
+        $this->assertSame([
+            $expected + ['matched' => 'abc'],
+            $expected + ['matched' => 'def'],
+            ['rule' => 'style', 'problem' => 'edit'],
+        ], GateResult::revisionIssues([
+            $issue + ['matched' => 'abc'], $issue + ['matched' => 'abc'],
+            $issue + ['matched' => 'def'], ['type' => 'style', 'message' => 'edit'],
+        ]));
+    }
+
     private function cleanBody(): string
     {
         return '<p>Regional operators opened twelve upgraded charging bays in October with updated power meters and public billing signage.</p>'

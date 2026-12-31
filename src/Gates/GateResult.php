@@ -15,6 +15,19 @@ final class GateResult
         public readonly array $metrics = [],
     ) {}
 
+    /** 修订时保留命中原句和连续短语，仅合并上下文完全相同的问题。 */
+    public static function revisionIssues(array $issues): array
+    {
+        $items = array_map(static fn (array $issue): array => array_filter([
+            'rule' => $issue['rule'] ?? $issue['type'] ?? null,
+            'problem' => $issue['fix'] ?? $issue['detail'] ?? $issue['message'] ?? null,
+            'sentence' => $issue['sentence'] ?? null,
+            'matched' => $issue['matched'] ?? null,
+        ], static fn ($value) => $value !== null && $value !== ''), $issues);
+
+        return array_values(array_unique($items, SORT_REGULAR));
+    }
+
     public function passed(): bool
     {
         return $this->status === 'pass';

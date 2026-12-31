@@ -17,7 +17,7 @@ class ContentDoctorCommand extends Command
 {
     protected $signature = 'content:doctor
         {--model= : 指定文章模型类（默认自动探测 App\\Models\\Article 或 config nova-rewrite.article_model）}
-        {--check-db : 额外扫描文章表数据库中的 status 分布，拦截标准 3 态之外的脏值}
+        {--check-db : 读取后台配置、缓存并扫描文章表中的 status 分布，拦截标准 3 态之外的脏值}
         {--strict : 严格模式：检测到文章状态契约未对齐时返回非零退出码}';
 
     protected $description = '检查内容引擎规则版本、文章状态契约、AI 网关默认参数与密钥来源（不输出密钥明文）。';
@@ -26,6 +26,20 @@ class ContentDoctorCommand extends Command
     {
         $summary = $rules->summary();
         $articleCheck = $this->inspectArticleStatusContract();
+
+        $cooldown = '未检查（需 --check-db）';
+        if ($this->option('check-db')) {
+            try {
+                $cooldown = $client->coolingDown() ? '是' : '否';
+                $dbCheck = $this->inspectArticleStatusInDatabase($articleCheck['model']);
+            } catch (\Exception) {
+                $this->error('数据库或缓存不可用，请检查连接及迁移状态。');
+
+                return self::FAILURE;
+            }
+        } else {
+            $config = new ContentConfig(useDatabase: false);
+        }
 
         $rows = [
             ['规则版本', $summary['rules_version']],
@@ -37,7 +51,7 @@ class ContentDoctorCommand extends Command
             ['图库驱动', (string) $config->get('stock_images.driver', 'pixabay')],
             ['图库地址', filled($config->get('stock_images.url')) ? (string) $config->get('stock_images.url') : '默认官方地址'],
             ['IMAGE_API_KEY 来源', $config->secretSource('stock_images.api_key')],
-            ['429 冷却中', $client->coolingDown() ? '是' : '否'],
+            ['429 冷却中', $cooldown],
             ['追加口癖词数', (string) $summary['extra_stock_phrases']],
             ['追加泄露正则数', (string) $summary['extra_prompt_leaks']],
             ['专名豁免词数', (string) $summary['exempt_phrases']],
@@ -48,15 +62,14 @@ class ContentDoctorCommand extends Command
 
         $hasFailure = false;
 
-        if ($this->option('check-db')) {
-            $dbCheck = $this->inspectArticleStatusInDatabase($articleCheck['model']);
+        if (isset($dbCheck)) {
             $rows[] = ['文章库状态巡检', $dbCheck['label']];
             if (! $dbCheck['ok']) {
                 $hasFailure = true;
             }
         }
 
-        $this->table(['项目', '当前值'], $rows);
+        $this->table(['项目', isset($dbCheck) ? '当前值' : '静态配置（未读取后台覆盖值）'], $rows);
 
         if (! $config->hasSecret('gateway.api_key')) {
             $this->warn('未检测到 AI API Key：请在 .env 中配置 REWRITE_API_KEY（或由 webdeploy 统一下发）。');
