@@ -8,7 +8,7 @@ namespace Inova\NovaRewrite\Rules;
  */
 final class Wordlists
 {
-    public const RULES_VERSION = '1.9.0';
+    public const RULES_VERSION = '1.9.1';
 
     public const REFUSAL_MARKERS = [
         "i can't help",
@@ -140,7 +140,6 @@ final class Wordlists
         '\b(?:the|this)\s+(?:writer|author)(?:\'|’)s\s+(?:class|sister|brother|family|criticism|reading|view|analysis|argument|point|opinion|note|notes|comment|comments|essay|post|piece)\b',
         '\b(?:the|this)\s+writer\s+(?:puts?|notes?|writes?|wrote|adds?|argues?|claims?|explains?|describes?|observes?)\b',
         '\bthis\s+author\s+(?:puts?|notes?|writes?|wrote|adds?|argues?|claims?|explains?|describes?|observes?)\b',
-        '\bthe\s+author\s+(?:puts?|notes?|writes?|wrote|adds?|claims?|explains?|describes?|observes?)\b',
         '\bdescribed\s+by\s+the\s+(?:writer|author)\b',
         '\bthe\s+described\s+(?:example|case|scenario|option|calculation)(?:(?:\'|’)s)?\b',
         '\buniversal\s+(?:ranking|benchmark|verdict|rule)\b',
@@ -171,7 +170,6 @@ final class Wordlists
         '\b(?:cited|mentioned|described|listed|reported|shown|noted|included|explained)\s+in\s+the\s+(?:source\s+material|provided\s+material|source\s+text|material(?=\s*(?:[,.;:?!]|found\b|shows?\b|indicates?\b|suggests?\b|states?\b|notes?\b|reports?\b|does\b|$)))',
         '\b(?:its|our)\s+(?:reviewer|author|writer)\s+(?:still\s+)?(?:prefers?|kept|notes?|adds?|says?|wrote|found|tested|recommends?|argues?|points?\s+out|has\s+(?:kept|used|tested|noted))\b',
         '\bthe\s+(?:reviewer|writer)\s+(?:still\s+)?(?:prefers?|kept|notes?|adds?|says?|wrote|found|tested|recommends?|argues?|points?\s+out|has\s+(?:kept|used|tested|noted))\b',
-        '\bthe\s+author\s+(?:still\s+)?(?:prefers?|kept|notes?|adds?|says?|wrote|found|tested|recommends?|points?\s+out|has\s+(?:kept|used|tested|noted))\b',
         '\bour\s+(?:reporters|editors|team)\b',
         '\[\[',
         'https?:\/\/',

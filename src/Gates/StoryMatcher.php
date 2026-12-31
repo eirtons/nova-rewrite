@@ -652,9 +652,9 @@ class StoryMatcher
             $masked
         );
 
-        // 3. 无货币符号但带明确量级后缀：350m / 345m / 350 million / 1.2b / 1.25 billion / 500k（避开 4k/8k 分辨率与 7b/70b 模型参数）
+        // 3. 无货币符号但带明确量级后缀：350m / 345m / 350 million / 1.2b / 1.25 billion / 500k（避开 4k/8k 分辨率、7b/70b 模型参数与 3M/4M 单字公司或型号词）
         $masked = (string) preg_replace_callback(
-            '/\b(?:(\d+(?:\.\d+)?)\s*(thousand|mn|million|bn|billion|tn|trillion)|(\d+(?:\.\d+)?)(m)|([1-9]\d+)(k)|(\d+\.\d+|[1-9]\d{2,})(b))\b/i',
+            '/\b(?:(\d+(?:\.\d+)?)\s*(thousand|mn|million|bn|billion|tn|trillion)|(\d+\.\d+|[1-9]\d+)(m)|([1-9]\d+)(k)|(\d+\.\d+|[1-9]\d{2,})(b))\b/i',
             static function (array $m) use (&$quantities, $scaleMultipliers): string {
                 if ($m[1] !== '') {
                     $num = (float) $m[1];
@@ -743,7 +743,10 @@ class StoryMatcher
         if ($hasQtyA && $hasQtyB) {
             foreach ($numsA['quantities'] as $qa) {
                 foreach ($numsB['quantities'] as $qb) {
-                    if ($qa['dim'] !== $qb['dim']) {
+                    $sameOrComparableDim = $qa['dim'] === $qb['dim']
+                        || ($qa['dim'] === 'scale' && str_starts_with($qb['dim'], 'currency:'))
+                        || ($qb['dim'] === 'scale' && str_starts_with($qa['dim'], 'currency:'));
+                    if (! $sameOrComparableDim) {
                         continue;
                     }
                     $maxAbs = max(abs($qa['value']), abs($qb['value']));
@@ -760,7 +763,8 @@ class StoryMatcher
     }
 
     /**
-     * 判断两组明确带量纲数值是否存在跨量纲（如 USD vs EUR）或跨数量级（>=10 倍，如 $350M vs $345K）硬冲突。
+     * 判断两组明确带量纲数值是否存在跨币种（如 USD vs EUR）或同量纲跨数量级（>=10 倍，如 $350M vs $345K）硬冲突。
+     * 不同维度（如 $2,000 与 5%、$350M 与 350 million、300 miles 与 480 km）不判硬冲突。
      *
      * @param  list<array{dim: string, value: float}>  $qtyA
      * @param  list<array{dim: string, value: float}>  $qtyB
@@ -771,23 +775,53 @@ class StoryMatcher
             return false;
         }
 
+        // 1. 两侧均显式给出币种且无任何共有币种（如 $350M vs €345M）→ 硬冲突
+        $currenciesA = [];
         foreach ($qtyA as $qa) {
-            foreach ($qtyB as $qb) {
-                if ($qa['dim'] !== $qb['dim']) {
-                    continue;
+            if (str_starts_with($qa['dim'], 'currency:')) {
+                $currenciesA[$qa['dim']] = true;
+            }
+        }
+        $currenciesB = [];
+        foreach ($qtyB as $qb) {
+            if (str_starts_with($qb['dim'], 'currency:')) {
+                $currenciesB[$qb['dim']] = true;
+            }
+        }
+        if ($currenciesA !== [] && $currenciesB !== [] && array_intersect_key($currenciesA, $currenciesB) === []) {
+            return true;
+        }
+
+        // 2. 两侧共有同一量纲时，检查该量纲是否全部相差 >= 10 倍（如 $350M vs $345K）
+        $byDimA = [];
+        foreach ($qtyA as $qa) {
+            $byDimA[$qa['dim']][] = abs($qa['value']);
+        }
+        $byDimB = [];
+        foreach ($qtyB as $qb) {
+            $byDimB[$qb['dim']][] = abs($qb['value']);
+        }
+
+        foreach (array_intersect(array_keys($byDimA), array_keys($byDimB)) as $sharedDim) {
+            $hasReasonablePair = false;
+            foreach ($byDimA[$sharedDim] as $a) {
+                foreach ($byDimB[$sharedDim] as $b) {
+                    if ($a == 0.0 && $b == 0.0) {
+                        $hasReasonablePair = true;
+                        break 2;
+                    }
+                    if ($a > 0.0 && $b > 0.0 && (max($a, $b) / min($a, $b)) < 10.0) {
+                        $hasReasonablePair = true;
+                        break 2;
+                    }
                 }
-                $a = abs($qa['value']);
-                $b = abs($qb['value']);
-                if ($a == 0.0 && $b == 0.0) {
-                    return false;
-                }
-                if ($a > 0.0 && $b > 0.0 && (max($a, $b) / min($a, $b)) < 10.0) {
-                    return false;
-                }
+            }
+            if (! $hasReasonablePair) {
+                return true;
             }
         }
 
-        return true;
+        return false;
     }
 
     /**

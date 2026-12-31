@@ -460,7 +460,7 @@ class PublishGateTest extends TestCase
 
     public function test_v140_editorial_fourth_wall_regexes_with_positive_and_negative_counterexamples(): void
     {
-        $this->assertSame('1.9.0', Wordlists::RULES_VERSION);
+        $this->assertSame('1.9.1', Wordlists::RULES_VERSION);
         $gate = app(PublishGate::class);
 
         // 0. AI_CLICHES 移除裸 "but it does not" 误杀（#57 正常转折放行）
@@ -829,7 +829,7 @@ class PublishGateTest extends TestCase
         // 3. meta_possessive_reviewer (prompt_leak)
         foreach ([
             'Its reviewer still prefers tactile switches for long coding sessions.',
-            'The author notes that winter battery efficiency drops sharply below freezing.',
+            'This author notes that winter battery efficiency drops sharply below freezing.',
             'Our writer kept the studio monitor calibrated at sixty percent brightness.',
         ] as $s) {
             $res = $gate->check(['title' => 'Winter Battery Tests and Hardware Keyboards', 'body_html' => $this->cleanBody()."<p>{$s}</p>", 'min_words' => 100]);
@@ -846,7 +846,7 @@ class PublishGateTest extends TestCase
 
     public function test_v170_residual_meta_narrative_regexes_with_positive_and_negative_counterexamples(): void
     {
-        $this->assertSame('1.9.0', Wordlists::RULES_VERSION);
+        $this->assertSame('1.9.1', Wordlists::RULES_VERSION);
         $gate = app(PublishGate::class);
 
         // 1. meta_article_possessive_ref (meta_outlet)
@@ -900,7 +900,7 @@ class PublishGateTest extends TestCase
 
     public function test_v180_p2_zero_false_positive_meta_narrative_regexes(): void
     {
-        $this->assertSame('1.9.0', Wordlists::RULES_VERSION);
+        $this->assertSame('1.9.1', Wordlists::RULES_VERSION);
         $gate = app(PublishGate::class);
 
         // 1. meta_in_material (prompt_leak)
@@ -942,7 +942,7 @@ class PublishGateTest extends TestCase
 
     public function test_v190_false_positive_tightening_yesno_opener_and_first_person_quote_stripping(): void
     {
-        $this->assertSame('1.9.0', Wordlists::RULES_VERSION);
+        $this->assertSame('1.9.1', Wordlists::RULES_VERSION);
         $gate = app(PublishGate::class);
 
         // 1. 合法英文新闻/指南句全部放行，不再被 MISSING_INFO_META / META_OUTLET / PROMPT_LEAKS 误杀
@@ -1014,5 +1014,25 @@ class PublishGateTest extends TestCase
         $this->assertCount(1, $hybridFp);
         $this->assertSame($hybridSentence, $hybridFp[0]['sentence'] ?? null);
         $this->assertSame('We analyzed', $hybridFp[0]['matched'] ?? null);
+
+        // 5. v2.8.2：正常报道句 "the author notes/says/writes" 不再误杀，仍拦截 "this author notes"
+        foreach ([
+            'The author notes that municipal transit ridership rebounded after autumn schedules expanded.',
+            'The author says the paperback edition includes two archival chapters.',
+        ] as $okSentence) {
+            $okRes = $gate->check([
+                'title' => 'New Transit History Book Examines Regional Rail Plans',
+                'body_html' => $this->cleanBody()."<p>{$okSentence}</p>",
+                'min_words' => 100,
+            ]);
+            $this->assertTrue($okRes->passed(), "False positive on \"{$okSentence}\": ".json_encode($okRes->issues));
+        }
+
+        $leakRes = $gate->check([
+            'title' => 'New Transit History Book Examines Regional Rail Plans',
+            'body_html' => $this->cleanBody().'<p>This author notes that the provided text omits fare figures.</p>',
+            'min_words' => 100,
+        ]);
+        $this->assertContains('prompt_leak', array_column($leakRes->issues, 'rule'));
     }
 }

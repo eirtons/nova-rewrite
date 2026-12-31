@@ -523,4 +523,34 @@ class StoryMatcherTest extends TestCase
         $this->assertTrue($pronounI['same_event']);
         $this->assertNotSame('series_index_conflict', $pronounI['reason']);
     }
+
+    public function test_v282_cross_dimension_quantities_do_not_false_conflict_and_single_digit_m_stays_model(): void
+    {
+        // 跨量纲（$350M vs 350 million、$2,000 vs 5%、300 miles vs 480 km）不判硬冲突
+        $crossDimPairs = [
+            '$350M vs 350 million' => [
+                'Texas Nuclear Fund Opens $350M for Reactor Bids',
+                'Texas Nuclear Fund Awards 350 million for Reactor Bids',
+            ],
+            '$2,000 vs 5%' => [
+                'Rivian Cuts R1S Price by $2,000 for Spring Buyers',
+                'Rivian Cuts R1S Price by 5% for Spring Buyers',
+            ],
+            '300 miles vs 480 km' => [
+                'Volvo EX60 Prototype Reaches 300 miles in Winter Highway Test',
+                'Volvo EX60 Prototype Reaches 480 km in Winter Highway Test',
+            ],
+        ];
+        foreach ($crossDimPairs as $label => [$a, $b]) {
+            $res = StoryMatcher::isSameEvent($a, $b);
+            $this->assertTrue($res['same_event'], "{$label} should match: ".json_encode($res));
+        }
+
+        // 单字后缀 3M vs 4M 保留为型号/公司词，不走 scale 容差误判同事件
+        $threeMvsFourM = StoryMatcher::isSameEvent(
+            'Industrial Tape Recall Hits 3M Adhesive Batch in Ohio',
+            'Industrial Tape Recall Hits 4M Adhesive Batch in Ohio'
+        );
+        $this->assertFalse($threeMvsFourM['same_event']);
+    }
 }
