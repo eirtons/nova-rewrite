@@ -188,9 +188,6 @@ class Fetch
             'Cache-Control: no-cache',
         ];
 
-        $lastError = '';
-        $lastStatus = 0;
-
         for ($attempt = 1; $attempt <= $maxRetries; $attempt++) {
             if ($attempt > 1 && $retrySleep) {
                 sleep((int) pow(2, $attempt - 1));
@@ -213,9 +210,8 @@ class Fetch
                 ];
             }
 
-            $lastStatus = $httpCode;
             if ($response === false) {
-                $lastError = "cURL error [{$curlErrno}]: {$curlError}";
+                $error = "cURL error [{$curlErrno}]: {$curlError}";
                 if (in_array($curlErrno, [7, 28, 35, 52, 56], true) && $attempt < $maxRetries) {
                     continue;
                 }
@@ -224,12 +220,12 @@ class Fetch
                     'ok' => false,
                     'status' => 0,
                     'body' => '',
-                    'error' => $lastError,
-                    'unreachable' => $curlErrno === 28,
+                    'error' => $error,
+                    'unreachable' => false,
                 ];
             }
 
-            $lastError = "HTTP {$httpCode}";
+            $error = "HTTP {$httpCode}";
             if (($httpCode === 429 || $httpCode >= 500 || $httpCode === 403) && $attempt < $maxRetries) {
                 continue;
             }
@@ -238,18 +234,10 @@ class Fetch
                 'ok' => false,
                 'status' => $httpCode,
                 'body' => '',
-                'error' => $lastError,
+                'error' => $error,
                 'unreachable' => in_array($httpCode, [403, 404, 410], true),
             ];
         }
-
-        return [
-            'ok' => false,
-            'status' => $lastStatus,
-            'body' => '',
-            'error' => $lastError,
-            'unreachable' => false,
-        ];
     }
 
     /**

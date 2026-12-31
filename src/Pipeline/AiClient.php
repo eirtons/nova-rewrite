@@ -69,7 +69,7 @@ class AiClient
     /**
      * 轻量 JSON 调用（用于选图语义裁决等短平快任务）：
      * 遵守 enabled 与 coolingDown，不重试、短超时，走统一遥测日志；
-     * 429/5xx 触发全局冷却，短超时/连接超时不触发全局 120s 传输冷却。
+     * 429 触发全局冷却，5xx 仅在与主改写共用默认模型时触发全局 120s 传输冷却，独立轻量模型 5xx 与短超时/连接超时不熔断主链。
      *
      * @return array<string, mixed>
      */
@@ -115,6 +115,7 @@ class AiClient
         $cfg = $this->config();
         throw_unless($this->enabled(), RuntimeException::class, 'AI 网关未启用或未配置 API Key（请在 .env 中配置 REWRITE_API_KEY）。');
 
+        $mainModel = (string) $cfg->get('gateway.model', 'rewrite-default');
         $resolvedModel = $this->resolveModel($model, $stage, $cfg);
         $gateway = new GatewayRequest((string) $cfg->get('gateway.url'), (string) $cfg->get('gateway.api_key'), $resolvedModel);
         $cfgTimeout = (int) $cfg->get('gateway.timeout', 120);
@@ -158,7 +159,7 @@ class AiClient
             $cacheKey = GatewayRequest::resolveCacheKey($instructions, $stage, (string) $cfg->get('project', ''));
             $response = $gateway->send($request, $instructions, $promptText, $sampling, $maxTokens, cacheKey: $cacheKey)->throw();
             $payload = $response->json();
-            if ($singleAttempt && ! is_array($payload)) {
+            if (($singleAttempt || $light) && ! is_array($payload)) {
                 $failure = 'invalid_json';
                 $jsonDiagnostic = self::diagnoseJsonFailure((string) $response->body());
                 throw new RuntimeException('AI 返回的不是 JSON');
@@ -191,7 +192,7 @@ class AiClient
             if ($status === 429) {
                 $cooldown = max(1, (int) $cfg->get('gateway.cooldown_minutes', 15)) * 60;
                 Cache::put(self::COOLDOWN_KEY, true, now()->addSeconds($cooldown));
-            } elseif ($status >= 500) {
+            } elseif ($status >= 500 && (! $light || $resolvedModel === $mainModel)) {
                 $cooldown = 120;
                 Cache::add(self::TRANSPORT_COOLDOWN_KEY, true, now()->addSeconds($cooldown));
             }
@@ -226,7 +227,7 @@ class AiClient
                 'cooldown_seconds' => $cooldown,
             ] + ($jsonDiagnostic !== null ? ['json_error' => $jsonDiagnostic] : [])
               + GatewayRequest::metrics($instructions, $stage, $inputTokens, $cached, $issues, $gateway->lastRequestMeta ?? []);
-            if ($singleAttempt) {
+            if ($singleAttempt || $light) {
                 $context += ['input' => $inputTokens ?? 0, 'cached' => $cached ?? 0, 'output' => $output ?? 0];
             }
             Log::log($failure === null ? 'info' : 'warning', 'nova_rewrite.ai_call', $context);

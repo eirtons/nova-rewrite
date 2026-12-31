@@ -426,7 +426,7 @@ class PublishGateTest extends TestCase
             'The source describes three wiring checkpoints.',
             'The project description covers framing work.',
             'The account does not specify local fees.',
-            'The guidance recommends regular checks.',
+            'The provided guidance recommends regular checks.',
             'The setup described here fits narrow spaces.',
             'These steps are not a universal formula for every buyer.',
             'It gives no budget figures for contractors.',
@@ -460,7 +460,7 @@ class PublishGateTest extends TestCase
 
     public function test_v140_editorial_fourth_wall_regexes_with_positive_and_negative_counterexamples(): void
     {
-        $this->assertSame('1.8.0', Wordlists::RULES_VERSION);
+        $this->assertSame('1.9.0', Wordlists::RULES_VERSION);
         $gate = app(PublishGate::class);
 
         // 0. AI_CLICHES 移除裸 "but it does not" 误杀（#57 正常转折放行）
@@ -655,7 +655,7 @@ class PublishGateTest extends TestCase
                 'Transit Rules: Fare Gates Reset', // 3/20 = 15% colon -> triggers!
                 'Can Google Home Handle More Than Smart Devices?',
                 'Could Investing £50 Monthly Build Long-Term Savings?',
-                'Which Heat Pump Fits Cold Northern Climates?',
+                'Does a Cold-Climate Heat Pump Work Below Zero?',
                 'Will Utility Rebates Offset Spring Panel Costs?', // 4/20 = 20% -> MUST NOT lock!
             ],
             array_fill(0, 13, 'Regional Operators Expand Charging Bays Across Interstate Routes')
@@ -846,7 +846,7 @@ class PublishGateTest extends TestCase
 
     public function test_v170_residual_meta_narrative_regexes_with_positive_and_negative_counterexamples(): void
     {
-        $this->assertSame('1.8.0', Wordlists::RULES_VERSION);
+        $this->assertSame('1.9.0', Wordlists::RULES_VERSION);
         $gate = app(PublishGate::class);
 
         // 1. meta_article_possessive_ref (meta_outlet)
@@ -900,7 +900,7 @@ class PublishGateTest extends TestCase
 
     public function test_v180_p2_zero_false_positive_meta_narrative_regexes(): void
     {
-        $this->assertSame('1.8.0', Wordlists::RULES_VERSION);
+        $this->assertSame('1.9.0', Wordlists::RULES_VERSION);
         $gate = app(PublishGate::class);
 
         // 1. meta_in_material (prompt_leak)
@@ -938,5 +938,81 @@ class PublishGateTest extends TestCase
             $res = $gate->check(['title' => 'Turbine Hall Tours and Safety Wiring', 'body_html' => $this->cleanBody()."<p>{$s}</p>", 'min_words' => 100]);
             $this->assertTrue($res->passed(), "meta_guide_places false positive on: {$s}");
         }
+    }
+
+    public function test_v190_false_positive_tightening_yesno_opener_and_first_person_quote_stripping(): void
+    {
+        $this->assertSame('1.9.0', Wordlists::RULES_VERSION);
+        $gate = app(PublishGate::class);
+
+        // 1. 合法英文新闻/指南句全部放行，不再被 MISSING_INFO_META / META_OUTLET / PROMPT_LEAKS 误杀
+        $legitimateSentences = [
+            'The report describes how EU regulators fined three logistics operators over filing delays.',
+            'The cited study found higher winter range retention across heat-pump sedans.',
+            'The trial does not establish causality.',
+            'The story takes place in 1998 Tokyo.',
+            'The piece shows wear along the bevel.',
+            'This post keeps the fence gate level.',
+            'Installers mounted the bracket using hardware from the provided kit.',
+            'Public briefings relied on established scientific facts from federal weather logs.',
+            'The guidance recommends filing quarterly estimates.',
+            'Her account holds two factor backup codes.',
+            'This account offers no overdraft protection.',
+            'The source said regional utility filings should close before Friday.',
+            'The author argues that municipal reserves need clearer winter benchmarks.',
+        ];
+        foreach ($legitimateSentences as $sentence) {
+            $res = $gate->check([
+                'title' => 'Regional Infrastructure and Consumer Filing Standards',
+                'body_html' => $this->cleanBody()."<p>{$sentence}</p>",
+                'min_words' => 100,
+            ]);
+            $this->assertTrue($res->passed(), "False positive on legitimate sentence \"{$sentence}\": ".json_encode($res->issues));
+        }
+
+        // 2. "It remains to be seen" 降级至 ai_cliche / warning，不再作为 prompt_leak 阻断发布
+        $idiomRes = $gate->check([
+            'title' => 'Regional Utilities Review Winter Grid Reserve Margins',
+            'body_html' => $this->cleanBody().'<p>It remains to be seen whether winter demand peaks outpace substation upgrades.</p>',
+            'min_words' => 100,
+        ]);
+        $idiomRules = array_column($idiomRes->issues, 'rule');
+        $this->assertContains('ai_cliche', $idiomRules);
+        $this->assertNotContains('prompt_leak', $idiomRules);
+        $idiomPartition = PublishGate::partitionAfterRevision($idiomRes);
+        $this->assertSame([], $idiomPartition['blocking']);
+        $this->assertNotEmpty($idiomPartition['warnings']);
+
+        // 3. TITLE_YESNO_OPENER：放行无问号祈使句与 Which 选择问句，仍拦截带问号是非问句
+        $this->assertNull(PublishGate::matchesTitlePattern('Do your own roof check before winter storms hit', ['yesno_opener']));
+        $this->assertNull(PublishGate::matchesTitlePattern('Which EV Charger Fits a 100-Amp Panel?', ['yesno_opener']));
+        $this->assertSame('yesno_opener', PublishGate::matchesTitlePattern('Does Your Panel Support a 100-Amp EV Charger?', ['yesno_opener']));
+        $this->assertSame('yesno_opener', PublishGate::matchesTitlePattern('Is the New Substation Ready for Winter Loads?', ['yesno_opener']));
+
+        // 4. collectPatternIssues 对 first_person 剥离引语再匹配句子，避免豁免直接引语被误送局部修补
+        $quotedSentence = 'The contractor wrote, "We tested every connector overnight during freezing conditions."';
+        $unquotedSentence = 'We reviewed the winter charger logs after the utility published quarterly numbers.';
+        $mixedBody = $this->cleanBody()."<p>{$quotedSentence}</p><p>{$unquotedSentence}</p>";
+        $fpRes = $gate->check([
+            'title' => 'Engineers Publish Field Report On Bay Capacity',
+            'body_html' => $mixedBody,
+            'min_words' => 100,
+        ]);
+        $fpIssues = array_values(array_filter($fpRes->issues, fn (array $i): bool => ($i['rule'] ?? '') === 'first_person'));
+        $this->assertCount(1, $fpIssues);
+        $this->assertSame($unquotedSentence, $fpIssues[0]['sentence'] ?? null);
+        $this->assertSame('We reviewed', $fpIssues[0]['matched'] ?? null);
+
+        // 同句既有豁免直接引语又有裸第一人称时，定位输出仍保留原句供子串精确替换
+        $hybridSentence = 'We analyzed the relay logs after the foreman said, "We tested every breaker twice."';
+        $hybridRes = $gate->check([
+            'title' => 'Engineers Publish Field Report On Bay Capacity',
+            'body_html' => $this->cleanBody()."<p>{$hybridSentence}</p>",
+            'min_words' => 100,
+        ]);
+        $hybridFp = array_values(array_filter($hybridRes->issues, fn (array $i): bool => ($i['rule'] ?? '') === 'first_person'));
+        $this->assertCount(1, $hybridFp);
+        $this->assertSame($hybridSentence, $hybridFp[0]['sentence'] ?? null);
+        $this->assertSame('We analyzed', $hybridFp[0]['matched'] ?? null);
     }
 }

@@ -47,4 +47,29 @@ class HtmlAssemblerTest extends TestCase
 
         $this->assertSame('<p>Intro.</p><p>Outro.</p>', HtmlAssembler::stripImages($html));
     }
+
+    public function test_clean_normalizes_blockquotes_before_sanitizer_for_straight_and_curly_quotes(): void
+    {
+        $assembler = new HtmlAssembler;
+
+        $straightDouble = $assembler->clean('<blockquote><p>John Smith said: "Wait, it works,"</p></blockquote>');
+        $this->assertSame(
+            '<blockquote><p>"Wait, it works."</p></blockquote>',
+            html_entity_decode($straightDouble, ENT_QUOTES | ENT_HTML5, 'UTF-8')
+        );
+        $this->assertStringNotContainsString('John Smith said', $straightDouble);
+
+        $straightSingle = $assembler->clean("<blockquote><p>John Smith said: 'Wait, it works,'</p></blockquote>");
+        $this->assertSame(
+            "<blockquote><p>'Wait, it works.'</p></blockquote>",
+            html_entity_decode($straightSingle, ENT_QUOTES | ENT_HTML5, 'UTF-8')
+        );
+        $this->assertStringNotContainsString('John Smith said', $straightSingle);
+
+        $curlyDouble = $assembler->clean('<blockquote><p>Jones said: “Keep winter brakes inspected early,”</p></blockquote>');
+        $this->assertSame('<blockquote><p>“Keep winter brakes inspected early.”</p></blockquote>', $curlyDouble);
+
+        $curlySingle = $assembler->clean('<blockquote><p>O’Brien noted: ‘Winter range held steady,’</p></blockquote>');
+        $this->assertSame('<blockquote><p>‘Winter range held steady.’</p></blockquote>', $curlySingle);
+    }
 }

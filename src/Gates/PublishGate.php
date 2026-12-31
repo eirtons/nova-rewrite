@@ -86,7 +86,8 @@ class PublishGate
                 $unquotedBody,
                 $body,
                 'first_person',
-                static fn (string $m): string => "Remove first-person reporting claim (\"{$m}\"); attribute to the named source instead."
+                static fn (string $m): string => "Remove first-person reporting claim (\"{$m}\"); attribute to the named source instead.",
+                stripQuotes: true
             ));
         }
 
@@ -1061,6 +1062,7 @@ class PublishGate
         string $rule,
         callable $messageFn,
         int $maxPerRule = 3,
+        bool $stripQuotes = false,
     ): array {
         if (! preg_match_all($pattern, $searchText, $matches) || empty($matches[0])) {
             return [];
@@ -1073,7 +1075,8 @@ class PublishGate
 
         // 优先从正文按句子/段落扫描独立命中句，确保同篇多处同一短语也能逐句定位
         foreach ($sentences as $sentence) {
-            if (preg_match($pattern, $sentence, $m) === 1) {
+            $scanTarget = $stripQuotes ? TextTools::stripQuotedSpans($sentence) : $sentence;
+            if (preg_match($pattern, $scanTarget, $m) === 1) {
                 $key = mb_strtolower($sentence);
                 if (! isset($seenSentences[$key])) {
                     $seenSentences[$key] = true;
@@ -1087,7 +1090,8 @@ class PublishGate
 
         if ($issues === [] && $paragraphs !== []) {
             foreach ($paragraphs as $paragraph) {
-                if (preg_match($pattern, $paragraph, $m) === 1) {
+                $scanTarget = $stripQuotes ? TextTools::stripQuotedSpans($paragraph) : $paragraph;
+                if (preg_match($pattern, $scanTarget, $m) === 1) {
                     $key = mb_strtolower($paragraph);
                     if (! isset($seenSentences[$key])) {
                         $seenSentences[$key] = true;
@@ -1108,7 +1112,7 @@ class PublishGate
                     continue;
                 }
                 $seenMatched[$key] = true;
-                $issues[] = $this->issue($rule, $messageFn((string) $raw), $this->matchContext($body, (string) $raw));
+                $issues[] = $this->issue($rule, $messageFn((string) $raw), $this->matchContext($body, (string) $raw, $stripQuotes));
                 if (count($issues) >= $maxPerRule) {
                     break;
                 }
@@ -1123,19 +1127,21 @@ class PublishGate
      *
      * @return array{matched: string, sentence?: string}
      */
-    private function matchContext(string $body, string $matched): array
+    private function matchContext(string $body, string $matched, bool $stripQuotes = false): array
     {
         $ctx = ['matched' => $matched];
         if ($body !== '' && $matched !== '') {
             foreach (TextTools::sentences($body) as $sentence) {
-                if (stripos($sentence, $matched) !== false) {
+                $scanTarget = $stripQuotes ? TextTools::stripQuotedSpans($sentence) : $sentence;
+                if (stripos($scanTarget, $matched) !== false) {
                     $ctx['sentence'] = $sentence;
 
                     return $ctx;
                 }
             }
             foreach (TextTools::paragraphs($body) as $paragraph) {
-                if (stripos($paragraph, $matched) !== false) {
+                $scanTarget = $stripQuotes ? TextTools::stripQuotedSpans($paragraph) : $paragraph;
+                if (stripos($scanTarget, $matched) !== false) {
                     $ctx['sentence'] = $paragraph;
 
                     return $ctx;

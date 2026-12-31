@@ -402,4 +402,125 @@ class StoryMatcherTest extends TestCase
         $this->assertTrue($c15['same_event']);
         $this->assertSame('source_title_match', $c15['reason']);
     }
+
+    public function test_v281_strict_model_version_conflicts_quantity_tolerance_roman_numeral_one_and_source_title_guard(): void
+    {
+        // 1. 裸型号/版本号冲突严禁套 15% 容差，且不得被 jaccard >= 0.50 豁免
+        $modelConflicts = [
+            'iPhone 16 vs 15' => [
+                'iPhone 16 Pro Camera Battery Performance Breakdown',
+                'iPhone 15 Pro Camera Battery Performance Breakdown',
+                [],
+            ],
+            'iPhone 16 Pro vs 15 Pro short' => [
+                'Apple iPhone 16 Pro Thermal Throttling Benchmark Results',
+                'Apple 15 Pro Thermal Throttling Benchmark Results',
+                [],
+            ],
+            'Pixel 9a vs Pixel 9' => [
+                'Google Pixel 9a Camera Battery Life Verdict',
+                'Google Pixel 9 Camera Battery Life Verdict',
+                [],
+            ],
+            'Windows 10 vs 11' => [
+                'Windows 10 Security Patch Breaks Network Printer Spooler',
+                'Windows 11 Security Patch Breaks Network Printer Spooler',
+                [],
+            ],
+            'RTX 4070 vs 4080' => [
+                'Nvidia RTX 4070 Drops Retail Street Price Across Stores',
+                'Nvidia RTX 4080 Drops Retail Street Price Across Stores',
+                [],
+            ],
+            'RTX 4070 vs 4080 with shared discount' => [
+                'Nvidia RTX 4070 Drops $50 Across Retail Stores',
+                'Nvidia RTX 4080 Drops $50 Across Retail Stores',
+                [],
+            ],
+            'source_title_match model conflict (low title overlap)' => [
+                'Midrange Graphics Card Cooling Curves Under Load',
+                'Flagship Desktop GPU Acoustic Measurements in Compact Cases',
+                [
+                    'source_title_a' => 'Nvidia RTX 4070 Super thermal cooling benchmark results',
+                    'source_title_b' => 'Nvidia RTX 4080 Super thermal cooling benchmark results',
+                ],
+            ],
+            'source_title model conflict blocks high title overlap' => [
+                'Midrange Graphics Card Thermal Benchmark Breakdown',
+                'Flagship Graphics Card Thermal Benchmark Breakdown',
+                [
+                    'source_title_a' => 'Nvidia RTX 4070 Super thermal cooling benchmark results',
+                    'source_title_b' => 'Nvidia RTX 4080 Super thermal cooling benchmark results',
+                ],
+            ],
+            'title model conflict blocks source_title_match' => [
+                'iPhone 16 Pro Overnight Standby Drain Results',
+                'iPhone 15 Pro Overnight Standby Drain Results',
+                [
+                    'source_title_a' => 'Apple flagship smartphone overnight standby drain test',
+                    'source_title_b' => 'Apple flagship smartphone overnight standby drain test',
+                ],
+            ],
+        ];
+        foreach ($modelConflicts as $label => [$a, $b, $opts]) {
+            $res = StoryMatcher::isSameEvent($a, $b, $opts);
+            $this->assertFalse($res['same_event'], "{$label} should NOT match: ".json_encode($res));
+        }
+
+        // 2. 同量纲金额/比例/量级在 15% 容差内正常匹配，跨量纲或超误差拒绝
+        $compatibleQuantities = [
+            '$350M vs $345M' => [
+                'Texas Nuclear Fund Opens $350M for Reactor Bids',
+                'Texas Nuclear Fund Awards $345M for Reactor Sites',
+            ],
+            '350m vs 345m' => [
+                'Coastal Suspension Bridge Span Reaches 350m Across Harbor Channel',
+                'Coastal Suspension Bridge Span Measures 345m Across Harbor Channel',
+            ],
+            '$1.2B vs $1.25B' => [
+                'Regional Grid Operator Raises $1.2B for Transmission Substations',
+                'Regional Grid Operator Secures $1.25B for Transmission Substations',
+            ],
+        ];
+        foreach ($compatibleQuantities as $label => [$a, $b]) {
+            $res = StoryMatcher::isSameEvent($a, $b);
+            $this->assertTrue($res['same_event'], "{$label} should match: ".json_encode($res));
+        }
+
+        // 不同量纲（$350M vs $345K、$350M vs €345M）不套 15% 容差
+        $diffScale = StoryMatcher::isSameEvent(
+            'Harbor Freight Terminal Requests $350M Upgrade Grant',
+            'Harbor Freight Terminal Requests $345K Maintenance Grant'
+        );
+        $this->assertFalse($diffScale['same_event']);
+
+        $diffCurrency = StoryMatcher::isSameEvent(
+            'Continental Rail Corridor Approves $350M Station Upgrade',
+            'Continental Rail Corridor Approves €345M Station Upgrade'
+        );
+        $this->assertFalse($diffCurrency['same_event']);
+
+        // 3. 罗马数字 I 补齐（Part I vs Part II / Phase I vs Phase II），同时不误杀代词 I
+        $partRoman = StoryMatcher::isSameEvent(
+            'Municipal Grid Modernization Chronicle: Part I',
+            'Municipal Grid Modernization Chronicle: Part II'
+        );
+        $this->assertFalse($partRoman['same_event']);
+        $this->assertSame('series_index_conflict', $partRoman['reason']);
+
+        $phaseRoman = StoryMatcher::isSameEvent(
+            'Substation Battery Rollout Enters Phase I',
+            'Substation Battery Rollout Enters Phase II'
+        );
+        $this->assertFalse($phaseRoman['same_event']);
+        $this->assertSame('series_index_conflict', $phaseRoman['reason']);
+
+        // 正常英文代词 "part I liked" 不触发 series_index_conflict
+        $pronounI = StoryMatcher::isSameEvent(
+            'The part I liked about Rivian suspension tuning',
+            'The part I liked about Rivian suspension tuning'
+        );
+        $this->assertTrue($pronounI['same_event']);
+        $this->assertNotSame('series_index_conflict', $pronounI['reason']);
+    }
 }

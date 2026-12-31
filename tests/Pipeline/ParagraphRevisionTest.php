@@ -343,4 +343,162 @@ class ParagraphRevisionTest extends TestCase
         $this->assertStringNotContainsString('overlapping', $final['content']);
         $this->assertStringNotContainsString('delve', $final['content']);
     }
+
+    public function test_v281_too_short_section_boundary_progress_retention_single_collapse_and_insufficient_marker(): void
+    {
+        // 1. too_short 绝不跨 <h2> 吞节：首节仅含 <ul> 或 <table> 时不得把扩写插进第 2 节
+        $ulFirstHtml = '<h2>Specs</h2><ul><li>Range: 300 miles</li></ul><h2>Charging</h2><p>Fast charging adds 180 miles.</p>';
+        $this->assertNull(ParagraphRevision::locate($ulFirstHtml, [['code' => 'too_short']], 'Source facts.'));
+
+        $tableFirstHtml = '<h2>Specs</h2><table><tr><td>Range</td><td>300 miles</td></tr></table><h2>Charging</h2><p>Fast charging adds 180 miles.</p>';
+        $this->assertNull(ParagraphRevision::locate($tableFirstHtml, [['code' => 'too_short']], 'Source facts.'));
+
+        // 首节含多段 <p> 时仍精准插在首节末尾（第 2 个 <h2> 之前）
+        $multiPFirst = '<h2>First</h2><p>Para one.</p><p>Para two.</p><h2>Second</h2><p>End.</p>';
+        $targetFirst = ParagraphRevision::locate($multiPFirst, [['code' => 'too_short']], 'Facts.');
+        $this->assertNotNull($targetFirst);
+        $this->assertSame(
+            "<h2>First</h2><p>Para one.</p><p>Para two.</p><p>Added.</p>\n<h2>Second</h2><p>End.</p>",
+            $targetFirst->apply(['paragraph' => 'Added.'])
+        );
+
+        // 2a. reviseWithProgress：第 2 轮失败时不得丢弃第 1 轮已减错的 $bestProgress（0 参向后兼容 fallback 返回初稿时保留最佳进度）
+        $draft = [
+            'content' => '<h2>Details</h2>'
+                .'<p>First overlapping line matches source text.</p>'
+                .'<p>Second line contains cliche delve phrasing.</p>',
+        ];
+        $round = 0;
+        $fallbackCalled = false;
+        $keptBest = ParagraphRevision::reviseWithProgress(
+            $draft,
+            [
+                ['code' => 'overlap_sentence', 'sentence' => 'First overlapping line matches source text.', 'fix' => 'Rewrite 1.'],
+                ['code' => 'ai_cliche', 'sentence' => 'Second line contains cliche delve phrasing.', 'fix' => 'Remove delve.'],
+            ],
+            'Source facts.',
+            5,
+            evaluateIssues: function (array $d): array {
+                $out = [];
+                if (str_contains($d['content'], 'overlapping')) {
+                    $out[] = ['code' => 'overlap_sentence', 'sentence' => 'First overlapping line matches source text.', 'fix' => 'Rewrite 1.'];
+                }
+                if (str_contains($d['content'], 'delve')) {
+                    $sentence = str_contains($d['content'], 'still has')
+                        ? 'Second line still has delve phrasing.'
+                        : 'Second line contains cliche delve phrasing.';
+                    $out[] = ['code' => 'ai_cliche', 'sentence' => $sentence, 'fix' => 'Remove delve.'];
+                }
+
+                return $out;
+            },
+            request: function () use (&$round): ?array {
+                $round++;
+                if ($round === 1) {
+                    return [
+                        'paragraphs' => [
+                            ['index' => 0, 'paragraph' => 'First freshly rewritten line with concrete facts.'],
+                            ['index' => 1, 'paragraph' => 'Second line still has delve phrasing.'],
+                        ],
+                    ];
+                }
+
+                // 第 2 轮失败返回 null
+                return null;
+            },
+            accept: fn (array $d): bool => ! str_contains($d['content'], 'overlapping') && ! str_contains($d['content'], 'delve'),
+            fallback: function () use (&$fallbackCalled, $draft): array {
+                $fallbackCalled = true;
+
+                return $draft;
+            },
+        );
+        $this->assertTrue($fallbackCalled);
+        $this->assertStringNotContainsString('overlapping', $keptBest['content']);
+        $this->assertStringContainsString('still has delve', $keptBest['content']);
+
+        // 2b. reviseWithProgress：当 $currentIssues === [] 时必须再过 $accept()，严禁绕过 $accept() 直接返回
+        $acceptChecks = 0;
+        $fallbackReceived = null;
+        $strictFinal = ParagraphRevision::reviseWithProgress(
+            ['content' => '<p>Line with delve wording here.</p><p>Keep unchanged.</p>', 'title' => 'Bad Title'],
+            [['code' => 'ai_cliche', 'sentence' => 'Line with delve wording here.', 'fix' => 'Remove delve.']],
+            'Facts.',
+            4,
+            evaluateIssues: fn (array $d): array => str_contains($d['content'], 'delve')
+                ? [['code' => 'ai_cliche', 'sentence' => 'Line with delve wording here.', 'fix' => 'Remove delve.']]
+                : [],
+            request: fn () => ['paragraph' => 'Clean direct wording replaces it.'],
+            accept: function (array $d) use (&$acceptChecks): bool {
+                $acceptChecks++;
+
+                return ($d['title'] ?? '') === 'Approved Title' && ! str_contains($d['content'], 'delve');
+            },
+            fallback: function (array $best) use (&$fallbackReceived): array {
+                $fallbackReceived = $best;
+
+                return array_merge($best, ['title' => 'Approved Title']);
+            },
+        );
+        $this->assertGreaterThanOrEqual(2, $acceptChecks);
+        $this->assertNotNull($fallbackReceived);
+        $this->assertStringNotContainsString('delve', $fallbackReceived['content']);
+        $this->assertSame('Approved Title', $strictFinal['title']);
+
+        // 3. locateMultiple 跳过 1 处不可定位项后余项同落 1 段（count === 1）时，改走单段修补而非返回 null
+        $collapseHtml = '<h2>Details</h2>'
+            .'<p>First sentence uses delve and the outlet reports updates.</p>'
+            .'<p>Second <a href="https://example.com">linked overlapping line</a> cannot be patched.</p>';
+        $collapseIssues = [
+            ['code' => 'ai_cliche', 'sentence' => 'First sentence uses delve and the outlet reports updates.', 'fix' => 'Remove delve.'],
+            ['code' => 'meta_outlet', 'sentence' => 'First sentence uses delve and the outlet reports updates.', 'fix' => 'Name publisher.'],
+            ['code' => 'overlap_sentence', 'sentence' => 'Second linked overlapping line cannot be patched.', 'fix' => 'Rewrite linked line.'],
+        ];
+        $collapsedBatch = ParagraphRevision::locateMultiple($collapseHtml, $collapseIssues, 'Facts.');
+        $this->assertNotNull($collapsedBatch);
+        $this->assertCount(1, $collapsedBatch);
+        $this->assertCount(2, $collapsedBatch[0]['issues']);
+
+        $seenSinglePayload = null;
+        $collapsedRevised = ParagraphRevision::revise(
+            ['content' => $collapseHtml],
+            $collapseIssues,
+            'Facts.',
+            6,
+            request: function (string $instructions, array $payload) use (&$seenSinglePayload): array {
+                $seenSinglePayload = $payload;
+                $this->assertStringContainsString('"paragraph"', $instructions);
+
+                return ['paragraph' => 'First sentence uses direct factual wording from Reuters.'];
+            },
+            accept: fn (array $d): bool => str_contains($d['content'], 'direct factual wording'),
+            fallback: fn () => $this->fail('Collapsed single-paragraph batch should run single-paragraph repair'),
+        );
+        $this->assertArrayHasKey('paragraph', $seenSinglePayload);
+        $this->assertCount(2, $seenSinglePayload['issues']);
+        $this->assertStringContainsString('direct factual wording from Reuters.', $collapsedRevised['content']);
+
+        // 4. too_short 缺料提示词与 [INSUFFICIENT_CONTENT] 标记对齐，且 sanitizePatchText 拒绝直接写入标记
+        $shortTarget = ParagraphRevision::locate('<h2>One</h2><p>Initial line.</p><h2>Two</h2><p>End.</p>', [['code' => 'too_short']], 'Facts.');
+        $this->assertNotNull($shortTarget);
+        $this->assertStringContainsString('[INSUFFICIENT_CONTENT]', $shortTarget->instructions());
+        $this->assertStringNotContainsString('empty paragraph', $shortTarget->instructions());
+        $this->assertNull($shortTarget->apply(['paragraph' => '[INSUFFICIENT_CONTENT]']));
+
+        $insuffOutcomes = [];
+        $fallbackRes = ParagraphRevision::revise(
+            ['content' => '<h2>One</h2><p>Initial line.</p><h2>Two</h2><p>End.</p>'],
+            [['code' => 'too_short']],
+            'Facts.',
+            15,
+            request: fn () => ['paragraph' => '[INSUFFICIENT_CONTENT]'],
+            accept: fn () => true,
+            fallback: fn () => ['content' => 'fallback'],
+            onOutcome: function (array $outcome) use (&$insuffOutcomes): void {
+                $insuffOutcomes[] = $outcome;
+            },
+        );
+        $this->assertSame(['content' => 'fallback'], $fallbackRes);
+        $this->assertSame('insufficient_content', $insuffOutcomes[0]['reason']);
+    }
 }

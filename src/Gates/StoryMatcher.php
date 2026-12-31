@@ -253,13 +253,37 @@ class StoryMatcher
         $stats = self::pairMetrics($coreA, $coreB);
         $numsA = self::extractModelAndNumberTokens($titleA, $phrases, (array) ($opts['extra_stopwords'] ?? []));
         $numsB = self::extractModelAndNumberTokens($titleB, $phrases, (array) ($opts['extra_stopwords'] ?? []));
-        // 相近数值（如 $350M vs $345M 误差 <= 15% 的非年份金额）不触发 numConflict 豁免；产品型号（如 11a vs 6、s25 vs s24）须精确匹配
-        $numConflict = $numsA !== [] && $numsB !== [] && ! self::hasCompatibleNumbers($numsA, $numsB);
+        // 型号/版本数字冲突不得被高 Jaccard 豁免；15% 容差仅限同量纲金额/比例/物理量
+        $modelConflict = ($numsA['models'] !== [] && $numsB['models'] !== []
+            && array_intersect($numsA['models'], $numsB['models']) === [])
+            || self::hasHardQuantityConflict($numsA['quantities'], $numsB['quantities']);
+        $hasNumsA = $numsA['models'] !== [] || $numsA['quantities'] !== [];
+        $hasNumsB = $numsB['models'] !== [] || $numsB['quantities'] !== [];
+        $numConflict = $modelConflict
+            || ($hasNumsA && $hasNumsB && ! self::hasCompatibleNumbers($numsA, $numsB));
+
+        $cmpSrcA = '';
+        $cmpSrcB = '';
+        $srcModelConflict = false;
+        $srcNumConflict = false;
+        if ($srcTitleA !== '' && $srcTitleB !== '') {
+            // 剥离相同的 "专栏/系列名:" 前缀（如 "The Nancy Meyers Project: ..." / "Power Automate: ..."），防系列连载误判同事件
+            [$cmpSrcA, $cmpSrcB] = self::stripSharedColonSeriesPrefix($srcTitleA, $srcTitleB);
+            $srcNumsA = self::extractModelAndNumberTokens($cmpSrcA, $phrases, (array) ($opts['extra_stopwords'] ?? []));
+            $srcNumsB = self::extractModelAndNumberTokens($cmpSrcB, $phrases, (array) ($opts['extra_stopwords'] ?? []));
+            $srcModelConflict = ($srcNumsA['models'] !== [] && $srcNumsB['models'] !== []
+                && array_intersect($srcNumsA['models'], $srcNumsB['models']) === [])
+                || self::hasHardQuantityConflict($srcNumsA['quantities'], $srcNumsB['quantities']);
+            $srcHasNumsA = $srcNumsA['models'] !== [] || $srcNumsA['quantities'] !== [];
+            $srcHasNumsB = $srcNumsB['models'] !== [] || $srcNumsB['quantities'] !== [];
+            $srcNumConflict = $srcModelConflict
+                || ($srcHasNumsA && $srcHasNumsB && ! self::hasCompatibleNumbers($srcNumsA, $srcNumsB));
+        }
 
         $titleHit = ($stats['shared'] >= 3 && $stats['jaccard'] >= 0.27 && $stats['overlap_coeff'] >= 0.42)
             || ($stats['shared'] >= 2 && $stats['jaccard'] >= 0.40 && $stats['overlap_coeff'] >= 0.65 && ! $numConflict);
 
-        if ($numConflict && $stats['jaccard'] < 0.50) {
+        if ($modelConflict || $srcModelConflict || ($numConflict && $stats['jaccard'] < 0.50)) {
             $titleHit = false;
         }
 
@@ -276,11 +300,10 @@ class StoryMatcher
         }
 
         if ($srcTitleA !== '' && $srcTitleB !== '') {
-            // 剥离相同的 "专栏/系列名:" 前缀（如 "The Nancy Meyers Project: ..." / "Power Automate: ..."），防系列连载误判同事件
-            [$cmpSrcA, $cmpSrcB] = self::stripSharedColonSeriesPrefix($srcTitleA, $srcTitleB);
             $srcCoreA = self::coreTokens($cmpSrcA, $opts);
             $srcCoreB = self::coreTokens($cmpSrcB, $opts);
             $srcStats = self::pairMetrics($srcCoreA, $srcCoreB);
+
             $srcHit = ($srcStats['shared'] >= 3 && $srcStats['jaccard'] >= 0.50 && $srcStats['overlap_coeff'] >= 0.70)
                 || ($srcStats['shared'] >= 4 && $srcStats['jaccard'] >= 0.40 && $srcStats['overlap_coeff'] >= 0.55)
                 || ($srcStats['shared'] >= 4 && $srcStats['jaccard'] >= 0.35 && $srcStats['overlap_coeff'] >= 0.65);
@@ -293,6 +316,10 @@ class StoryMatcher
                 } elseif (count(self::sharedProperAnchors($cmpSrcA, $cmpSrcB, $extraStop)) >= 2) {
                     $srcHit = true;
                 }
+            }
+
+            if ($modelConflict || $srcModelConflict || $srcNumConflict) {
+                $srcHit = false;
             }
 
             if ($srcHit) {
@@ -478,14 +505,14 @@ class StoryMatcher
             if (trim($text) === '') {
                 continue;
             }
-            if (preg_match_all('/\b(part|pt|chapter|ch|episode|ep|vol|volume|week|day|round|stage|season|level|step)\s*[:#.-]?\s*(\d+)\b/i', $text, $m, PREG_SET_ORDER)) {
+            if (preg_match_all('/\b(part|pt|chapter|ch|episode|ep|vol|volume|week|day|round|stage|phase|act|season|level|step)\s*[:#.-]?\s*(\d+)\b/i', $text, $m, PREG_SET_ORDER)) {
                 foreach ($m as $hit) {
                     $label = strtolower($hit[1]);
                     $label = $aliases[$label] ?? $label;
                     $out[$label][] = (int) $hit[2];
                 }
             }
-            if (preg_match_all('/\b(Part|Chapter|Episode|Vol|Volume)\s+(II|III|IV|V|VI|VII|VIII|IX|X)\b/', $text, $rm, PREG_SET_ORDER)) {
+            if (preg_match_all('/\b(Part|Pt|Chapter|Ch|Episode|Ep|Vol|Volume|Phase|Stage|Round|Act)\.?\s+(I|II|III|IV|V|VI|VII|VIII|IX|X)\b(?![\'’])/u', $text, $rm, PREG_SET_ORDER)) {
                 foreach ($rm as $hit) {
                     $label = strtolower($hit[1]);
                     $label = $aliases[$label] ?? $label;
@@ -512,15 +539,17 @@ class StoryMatcher
     }
 
     /**
-     * 提取标题中的纯数字与字母数字型号词（如 "6"、"11a"、"s25"、"m4"），忽略年份与序数词。
+     * 分离提取标题中的「带明确金额/比例/量纲的数值」与「裸型号/版本号词元」，忽略年份与序数词。
      *
      * @param  array<string, string>  $phraseReplacements
      * @param  list<string>  $extraStopwords
-     * @return list<string>
+     * @return array{models: list<string>, quantities: list<array{dim: string, value: float}>}
      */
     private static function extractModelAndNumberTokens(string $title, array $phraseReplacements = [], array $extraStopwords = []): array
     {
-        $ascii = Str::ascii(str_replace(["\u{2018}", "\u{2019}", "'s", "'"], ["'", "'", '', ''], $title));
+        // 在 Str::ascii 折叠前保护常见非 ASCII 货币符号，避免 £/€/¥ 被转写丢量纲
+        $preserved = str_replace(['£', '€', '¥'], [' GBP ', ' EUR ', ' JPY '], $title);
+        $ascii = Str::ascii(str_replace(["\u{2018}", "\u{2019}", "'s", "'"], ["'", "'", '', ''], $preserved));
         $ascii = preg_replace('/(?<=\d),(?=\d{3}(?!\d))/', '', $ascii) ?? $ascii;
         $split = preg_replace(['/\b([a-z]{3,})([A-Z])/', '/(\.)([A-Z])/'], '$1 $2', $ascii) ?? $ascii;
         $lower = strtolower($split);
@@ -528,9 +557,144 @@ class StoryMatcher
             $lower = strtr($lower, array_change_key_case($phraseReplacements, CASE_LOWER));
         }
 
+        $scaleMultipliers = [
+            'k' => 1e3,
+            'thousand' => 1e3,
+            'm' => 1e6,
+            'mn' => 1e6,
+            'million' => 1e6,
+            'b' => 1e9,
+            'bn' => 1e9,
+            'billion' => 1e9,
+            't' => 1e12,
+            'tn' => 1e12,
+            'trillion' => 1e12,
+        ];
+        $currencyMap = [
+            '$' => 'usd', 'usd' => 'usd', 'dollar' => 'usd', 'dollars' => 'usd',
+            'gbp' => 'gbp', 'pound' => 'gbp', 'pounds' => 'gbp',
+            'eur' => 'eur', 'euro' => 'eur', 'euros' => 'eur',
+            'jpy' => 'jpy', 'yen' => 'jpy',
+            'cad' => 'cad', 'aud' => 'aud',
+        ];
+        $unitMap = [
+            'km' => ['length:m', 1000.0], 'kilometer' => ['length:m', 1000.0], 'kilometers' => ['length:m', 1000.0],
+            'kilometre' => ['length:m', 1000.0], 'kilometres' => ['length:m', 1000.0],
+            'cm' => ['length:m', 0.01], 'mm' => ['length:m', 0.001],
+            'mi' => ['length:mi', 1.0], 'mile' => ['length:mi', 1.0], 'miles' => ['length:mi', 1.0],
+            'ft' => ['length:ft', 1.0], 'foot' => ['length:ft', 1.0], 'feet' => ['length:ft', 1.0],
+            'inch' => ['length:in', 1.0], 'inches' => ['length:in', 1.0],
+            'sqft' => ['area:sqft', 1.0], 'sq ft' => ['area:sqft', 1.0], 'square foot' => ['area:sqft', 1.0], 'square feet' => ['area:sqft', 1.0],
+            'kg' => ['mass:kg', 1.0], 'kilogram' => ['mass:kg', 1.0], 'kilograms' => ['mass:kg', 1.0],
+            'lb' => ['mass:lb', 1.0], 'lbs' => ['mass:lb', 1.0],
+            'oz' => ['mass:oz', 1.0], 'ounce' => ['mass:oz', 1.0], 'ounces' => ['mass:oz', 1.0],
+            'wh' => ['energy:wh', 1.0], 'kwh' => ['energy:wh', 1e3], 'mwh' => ['energy:wh', 1e6], 'gwh' => ['energy:wh', 1e9],
+            'watt' => ['power:w', 1.0], 'watts' => ['power:w', 1.0], 'kw' => ['power:w', 1e3], 'mw' => ['power:w', 1e6], 'gw' => ['power:w', 1e9],
+            'mph' => ['speed:mph', 1.0], 'kmh' => ['speed:kmh', 1.0], 'kph' => ['speed:kmh', 1.0], 'km/h' => ['speed:kmh', 1.0],
+            'mah' => ['charge:mah', 1.0], 'volt' => ['voltage:v', 1.0], 'volts' => ['voltage:v', 1.0],
+            'amp' => ['current:a', 1.0], 'amps' => ['current:a', 1.0],
+            'hz' => ['freq:hz', 1.0], 'khz' => ['freq:hz', 1e3], 'mhz' => ['freq:hz', 1e6], 'ghz' => ['freq:hz', 1e9],
+            'kb' => ['data:b', 1e3], 'mb' => ['data:b', 1e6], 'gb' => ['data:b', 1e9], 'tb' => ['data:b', 1e12],
+            'mbps' => ['rate:mbps', 1.0], 'gbps' => ['rate:mbps', 1e3],
+            'mpg' => ['eff:mpg', 1.0], 'hp' => ['power:hp', 1.0], 'horsepower' => ['power:hp', 1.0],
+            'psi' => ['pressure:psi', 1.0],
+            'acre' => ['area:acre', 1.0], 'acres' => ['area:acre', 1.0], 'hectare' => ['area:ha', 1.0], 'hectares' => ['area:ha', 1.0],
+            'gallon' => ['vol:gal', 1.0], 'gallons' => ['vol:gal', 1.0], 'liter' => ['vol:l', 1.0], 'liters' => ['vol:l', 1.0], 'litre' => ['vol:l', 1.0], 'litres' => ['vol:l', 1.0],
+            'sec' => ['time:sec', 1.0], 'secs' => ['time:sec', 1.0], 'second' => ['time:sec', 1.0], 'seconds' => ['time:sec', 1.0],
+            'min' => ['time:min', 1.0], 'mins' => ['time:min', 1.0], 'minute' => ['time:min', 1.0], 'minutes' => ['time:min', 1.0],
+            'hr' => ['time:hour', 1.0], 'hrs' => ['time:hour', 1.0], 'hour' => ['time:hour', 1.0], 'hours' => ['time:hour', 1.0],
+            'day' => ['time:day', 1.0], 'days' => ['time:day', 1.0],
+            'week' => ['time:week', 1.0], 'weeks' => ['time:week', 1.0],
+            'month' => ['time:month', 1.0], 'months' => ['time:month', 1.0],
+            'yr' => ['time:year', 1.0], 'yrs' => ['time:year', 1.0], 'year' => ['time:year', 1.0], 'years' => ['time:year', 1.0],
+        ];
+
+        $quantities = [];
+        $masked = $lower;
+
+        // 1a. 前置货币金额：$350M / $345 Million / $1.2B / GBP 50 / EUR 120 million
+        $masked = (string) preg_replace_callback(
+            '/(?:(?<![a-z0-9])(\$)|\b(usd|gbp|eur|jpy|cad|aud))\s*(\d+(?:\.\d+)?)\s*(k|thousand|m|mn|million|b|bn|billion|t|tn|trillion)?\b/i',
+            static function (array $m) use (&$quantities, $currencyMap, $scaleMultipliers): string {
+                $curRaw = strtolower($m[1] !== '' ? $m[1] : $m[2]);
+                $cur = $currencyMap[$curRaw] ?? $curRaw;
+                $scale = strtolower($m[4] ?? '');
+                $mult = $scale !== '' ? ($scaleMultipliers[$scale] ?? 1.0) : 1.0;
+                $quantities[] = ['dim' => 'currency:'.$cur, 'value' => ((float) $m[3]) * $mult];
+
+                return ' ';
+            },
+            $masked
+        );
+
+        // 1b. 后置货币金额：350 million dollars / 50 pounds / 100 euros
+        $masked = (string) preg_replace_callback(
+            '/\b(\d+(?:\.\d+)?)\s*(k|thousand|m|mn|million|b|bn|billion|t|tn|trillion)?\s*(dollars?|usd|pounds?|gbp|euros?|eur|yen|jpy)\b/i',
+            static function (array $m) use (&$quantities, $currencyMap, $scaleMultipliers): string {
+                $cur = $currencyMap[strtolower($m[3])] ?? strtolower($m[3]);
+                $scale = strtolower($m[2] ?? '');
+                $mult = $scale !== '' ? ($scaleMultipliers[$scale] ?? 1.0) : 1.0;
+                $quantities[] = ['dim' => 'currency:'.$cur, 'value' => ((float) $m[1]) * $mult];
+
+                return ' ';
+            },
+            $masked
+        );
+
+        // 2. 比例：73% / 12.5 percent / 30 pct
+        $masked = (string) preg_replace_callback(
+            '/\b(\d+(?:\.\d+)?)\s*(%|percent\b|pct\b)/i',
+            static function (array $m) use (&$quantities): string {
+                $quantities[] = ['dim' => 'percent', 'value' => (float) $m[1]];
+
+                return ' ';
+            },
+            $masked
+        );
+
+        // 3. 无货币符号但带明确量级后缀：350m / 345m / 350 million / 1.2b / 1.25 billion / 500k（避开 4k/8k 分辨率与 7b/70b 模型参数）
+        $masked = (string) preg_replace_callback(
+            '/\b(?:(\d+(?:\.\d+)?)\s*(thousand|mn|million|bn|billion|tn|trillion)|(\d+(?:\.\d+)?)(m)|([1-9]\d+)(k)|(\d+\.\d+|[1-9]\d{2,})(b))\b/i',
+            static function (array $m) use (&$quantities, $scaleMultipliers): string {
+                if ($m[1] !== '') {
+                    $num = (float) $m[1];
+                    $scale = strtolower($m[2]);
+                } elseif ($m[3] !== '') {
+                    $num = (float) $m[3];
+                    $scale = strtolower($m[4]);
+                } elseif ($m[5] !== '') {
+                    $num = (float) $m[5];
+                    $scale = strtolower($m[6]);
+                } else {
+                    $num = (float) $m[7];
+                    $scale = strtolower($m[8]);
+                }
+                $quantities[] = ['dim' => 'scale', 'value' => $num * ($scaleMultipliers[$scale] ?? 1.0)];
+
+                return ' ';
+            },
+            $masked
+        );
+
+        // 4. 明确物理/计量单位（绝不收裸 a/g/s/t/v/w 与介词 in，防误吞 9a/5g/Windows 10 in 2026）
+        $masked = (string) preg_replace_callback(
+            '/\b(\d+(?:\.\d+)?)\s*(square\s+feet|square\s+foot|sq\s+ft|sqft|kilometers?|kilometres?|km\/h|kmh|kph|km|cm|mm|miles?|mi|feet|foot|ft|inch(?:es)?|kilograms?|kg|lbs?|ounces?|oz|gwh|mwh|kwh|wh|watts?|gw|mw|kw|mph|mah|volts?|amps?|ghz|mhz|khz|hz|tb|gb|mb|kb|gbps|mbps|mpg|horsepower|hp|psi|acres?|hectares?|gallons?|liters?|litres?|seconds?|secs?|minutes?|mins?|hours?|hrs?|days?|weeks?|months?|years?|yrs?)\b/i',
+            static function (array $m) use (&$quantities, $unitMap): string {
+                $unit = (string) preg_replace('/\s+/', ' ', strtolower(trim($m[2])));
+                if (isset($unitMap[$unit])) {
+                    [$dim, $mult] = $unitMap[$unit];
+                    $quantities[] = ['dim' => $dim, 'value' => ((float) $m[1]) * $mult];
+                }
+
+                return ' ';
+            },
+            $masked
+        );
+
+        // 5. 剩余纯数字/版本号/字母数字型号词（如 16、15、9a、9、10、11、4070、4080、5.1、s25、m4）
         $stop = array_flip(array_merge(self::GENERIC_STOPWORDS, array_map('strtolower', $extraStopwords)));
-        preg_match_all('/\b(?:\d+|[a-z]{1,3}\d+[a-z]?|\d+[a-z]{1,3})\b/', $lower, $matches);
-        $tokens = [];
+        preg_match_all('/\b(?:\d+(?:\.\d+)+|\d+|[a-z]{1,3}\d+[a-z]?|\d+[a-z]{1,3})\b/', $masked, $matches);
+        $models = [];
         foreach ($matches[0] as $part) {
             if (isset($stop[$part])) {
                 continue;
@@ -544,45 +708,86 @@ class StoryMatcher
                     continue;
                 }
             }
-            $tokens[] = $part;
+            $models[] = $part;
         }
 
-        return array_values(array_unique($tokens));
+        return [
+            'models' => array_values(array_unique($models)),
+            'quantities' => $quantities,
+        ];
     }
 
     /**
-     * @param  list<string>  $numsA
-     * @param  list<string>  $numsB
+     * 比较两组标题数值/型号画像是否兼容：
+     * - 型号/版本号必须精确一致，绝不套 15% 容差；
+     * - 15% 容差仅限同量纲金额/比例/物理量。
+     *
+     * @param  array{models: list<string>, quantities: list<array{dim: string, value: float}>}  $numsA
+     * @param  array{models: list<string>, quantities: list<array{dim: string, value: float}>}  $numsB
      */
     private static function hasCompatibleNumbers(array $numsA, array $numsB, float $tolerance = 0.15): bool
     {
-        if (array_intersect($numsA, $numsB) !== []) {
-            return true;
+        $hasModelA = $numsA['models'] !== [];
+        $hasModelB = $numsB['models'] !== [];
+        if ($hasModelA && $hasModelB) {
+            if (array_intersect($numsA['models'], $numsB['models']) === []) {
+                return false;
+            }
+            if ($numsA['quantities'] === [] || $numsB['quantities'] === []) {
+                return true;
+            }
         }
 
-        foreach ($numsA as $a) {
-            if (! ctype_digit($a)) {
-                continue;
-            }
-            $va = (int) $a;
-            if ($va < 10 || ($va >= 1900 && $va <= 2099)) {
-                continue;
-            }
-            foreach ($numsB as $b) {
-                if (! ctype_digit($b)) {
-                    continue;
-                }
-                $vb = (int) $b;
-                if ($vb < 10 || ($vb >= 1900 && $vb <= 2099)) {
-                    continue;
-                }
-                if ((abs($va - $vb) / max($va, $vb)) <= $tolerance) {
-                    return true;
+        $hasQtyA = $numsA['quantities'] !== [];
+        $hasQtyB = $numsB['quantities'] !== [];
+        if ($hasQtyA && $hasQtyB) {
+            foreach ($numsA['quantities'] as $qa) {
+                foreach ($numsB['quantities'] as $qb) {
+                    if ($qa['dim'] !== $qb['dim']) {
+                        continue;
+                    }
+                    $maxAbs = max(abs($qa['value']), abs($qb['value']));
+                    if ($maxAbs == 0.0 || (abs($qa['value'] - $qb['value']) / $maxAbs) <= $tolerance) {
+                        return true;
+                    }
                 }
             }
+
+            return false;
         }
 
         return false;
+    }
+
+    /**
+     * 判断两组明确带量纲数值是否存在跨量纲（如 USD vs EUR）或跨数量级（>=10 倍，如 $350M vs $345K）硬冲突。
+     *
+     * @param  list<array{dim: string, value: float}>  $qtyA
+     * @param  list<array{dim: string, value: float}>  $qtyB
+     */
+    private static function hasHardQuantityConflict(array $qtyA, array $qtyB): bool
+    {
+        if ($qtyA === [] || $qtyB === []) {
+            return false;
+        }
+
+        foreach ($qtyA as $qa) {
+            foreach ($qtyB as $qb) {
+                if ($qa['dim'] !== $qb['dim']) {
+                    continue;
+                }
+                $a = abs($qa['value']);
+                $b = abs($qb['value']);
+                if ($a == 0.0 && $b == 0.0) {
+                    return false;
+                }
+                if ($a > 0.0 && $b > 0.0 && (max($a, $b) / min($a, $b)) < 10.0) {
+                    return false;
+                }
+            }
+        }
+
+        return true;
     }
 
     /**

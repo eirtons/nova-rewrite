@@ -14,7 +14,7 @@ namespace Inova\NovaRewrite\Collect;
  */
 final class StockImageMatcher
 {
-    public const EXCLUDE_SUBJECT = '/\b(ai[- ]generated|digital ?art|digitalartist|composite|photomontage|montage|collage|mockup|fantasy|abstract|neon|cgi|surreal|fractal|futuristic|cartoon|clipart|anime|illustration|vector|3d render|drawing|sketch|painting|watercolor|comic|pixel art|logo|icon|flag|diagram|chart|graph|screenshot|silhouette|wallpaper|backgrounds|watermark|infographic|template|banner|poster|flyer|frame|border|copy[- ]?space|pooping|poop|toilets?|urinals?|gout|adwords|google[- ]grants|wise[- ]saying|quotes?|inscriptions?|greeting[- ]?cards?|kermit|covid[- ]?19|face[- ]?masks?|christmas[- ]?motif|take[- ]?down)\b/i';
+    public const EXCLUDE_SUBJECT = '/\b(ai[- ]generated|digital ?art|digitalartist|composite|photomontage|montage|collage|mockup|fantasy|abstract|neon|cgi|surreal|fractal|futuristic|cartoon|clipart|anime|illustration|vector|3d render|drawing|sketch|painting|watercolor|comic|pixel art|logo|icon|flag|diagram|chart|graph|screenshot|silhouette|wallpaper|backgrounds|watermark|infographic|template|banner|poster|flyer|frame|border|copy[- ]?space|pooping|poop|toilets?|urinals?|gout|adwords|google[- ]grants|wise[- ]saying|inspirational[- ]quotes?|motivational[- ]quotes?|quote[- ]cards?|text[- ]quotes?|inscriptions?|greeting[- ]?cards?|kermit|covid[- ]?19|face[- ]?masks?|christmas[- ]?motif|take[- ]?down)\b/i';
 
     /** 保底封面禁用纯装饰/排版/涂鸦特征（跨全垂类拦截，绝不作零空封面最后保底） */
     private const FALLBACK_UNSAFE_DECORATIVE_PATTERN = '/\b(wallpapers?|abstract[- ]?swirl|cartoons?|clipart|word[- ]?clouds?|lettering|typography|graffiti|silhouettes?)\b/i';
@@ -169,7 +169,7 @@ final class StockImageMatcher
         ],
         [
             'pattern' => '/\b(power[- ]pole|transmission[- ]tower|high[- ]voltage|pylon|electrical[- ]cabinet|wires|power[- ]plant|cooling[- ]tower|nuclear[- ]power|turbine)\b/i',
-            'allow_if_domain_has' => ['climate', 'energy', 'power', 'nuclear', 'industrial', 'engineering', 'utility'],
+            'allow_if_domain_has' => ['climate', 'energy', 'power', 'nuclear', 'industrial', 'engineering', 'utility', 'ev', 'electric', 'charging', 'battery'],
         ],
         [
             'pattern' => '/\b(sunglasses|eyewear|beach|seashore|ocean[- ]wave)\b/i',
@@ -209,7 +209,7 @@ final class StockImageMatcher
         ],
         [
             'pattern' => '/\b(elderly|elderly[- ]woman|elderly[- ]man|senior|woman|man|girl|boy|child|children|couple|student|students|teacher|teachers|developer|office[- ]worker)\b/i',
-            'allow_if_domain_has' => ['parenting', 'family', 'retirement', 'health', 'fitness', 'beauty', 'fashion', 'wedding', 'sports', 'lifestyle', 'people', 'dating', 'baby', 'kids', 'education', 'school', 'k12', 'k12schools', 'college', 'career', 'workplace', 'tech', 'technology', 'itpro', 'ai', 'business', 'smallbiz', 'finance', 'personalfinance', 'cybersecurity', 'science'],
+            'allow_if_domain_has' => ['parenting', 'family', 'retirement', 'health', 'fitness', 'beauty', 'fashion', 'wedding', 'sports', 'lifestyle', 'people', 'dating', 'baby', 'kids', 'education', 'school', 'k12', 'k12schools', 'college', 'career', 'workplace', 'tech', 'technology', 'itpro', 'ai', 'business', 'smallbiz', 'finance', 'personalfinance', 'cybersecurity', 'science', 'auto', 'automotive', 'ev', 'electric', 'charging'],
         ],
         [
             'pattern' => '/\b(forest|stream|river|waterfall|mountain|canyon|desert|autumn|sunset|sunrise|cliff|boulder|wilderness|dactylifera)\b/i',
@@ -233,7 +233,7 @@ final class StockImageMatcher
         ],
         [
             'pattern' => '/\b(motorcycles?|motorbikes?|rally[- ]car|sports[- ]car|ferrari|suv|range[- ]rover|speed[- ]limit)\b/i',
-            'allow_if_domain_has' => ['auto', 'automotive', 'motorcycle', 'racing', 'motorsports'],
+            'allow_if_domain_has' => ['auto', 'automotive', 'ev', 'electric', 'motorcycle', 'racing', 'motorsports'],
         ],
         [
             'pattern' => '/\b(deep[- ]space|supernova|nebula|galaxy|constellation|cassiopeia)\b/i',
@@ -370,6 +370,18 @@ final class StockImageMatcher
         [
             'pattern' => '/\b(grocery|supermarket|aisle|clothing[- ]store|fashion[- ]store|clothes[- ]rack|retail[- ]aisle)\b/i',
             'allow_if_domain_has' => ['retail', 'shopping', 'fashion', 'clothing', 'food', 'grocery', 'business', 'marketing'],
+        ],
+        [
+            'pattern' => '/\b(dumbbells?|barbells?|kettlebells?|weight[- ]?lifting|weight[- ]?plates?|bench[- ]press|bodybuilding|bodybuilder)\b/i',
+            'allow_if_domain_has' => ['fitness', 'health', 'wellness', 'sports', 'workout', 'exercise', 'gym', 'training', 'lifestyle'],
+        ],
+        [
+            'pattern' => '/\b(soldiers?|military|army|infantry|troops|camouflage|warfare|battlefield|military[- ]uniform|armored[- ]vehicle|battle[- ]tank|artillery)\b/i',
+            'allow_if_domain_has' => ['defense', 'defence', 'military', 'history', 'news', 'politics', 'world', 'security', 'geopolitics', 'veterans'],
+        ],
+        [
+            'pattern' => '/\b(poverty|homeless|homelessness|beggar|beggars|begging|panhandler|panhandling|slum|slums|shantytown|destitute|impoverished|soup[- ]kitchen|homeless[- ]shelter)\b/i',
+            'allow_if_domain_has' => ['news', 'society', 'policy', 'politics', 'charity', 'nonprofit', 'humanitarian', 'welfare', 'social'],
         ],
     ];
 
@@ -560,7 +572,11 @@ final class StockImageMatcher
 
         $normalized = strtolower(trim(str_replace(['-', '_'], ' ', $tags).' '.self::extractUrlWords($sourceUrl)));
         if ($normalized === '') {
-            return true;
+            return false;
+        }
+        $semantic = trim((string) preg_replace('/\b(?:photos?|images?|imgs?|jpe?g|png|webp|gif|svg|media|uploads?|files?)\b|\d+/', '', $normalized));
+        if (preg_match('/[a-z]{2,}/', $semantic) !== 1) {
+            return false;
         }
 
         if (preg_match(self::FALLBACK_UNSAFE_DECORATIVE_PATTERN, $normalized) === 1) {

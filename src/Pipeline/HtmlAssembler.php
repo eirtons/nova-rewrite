@@ -96,13 +96,15 @@ class HtmlAssembler
         // 裸文本按空行包裹 <p>
         $raw = self::wrapBareParagraphs($raw);
 
+        // 在 HtmlSanitizer 转义直引号前规范化 <blockquote> 归因与悬空逗号
+        $raw = self::normalizeBlockquotes($raw);
+
         // 白名单链接过滤
         if ($allowedLinks !== null) {
             $raw = self::filterLinks($raw, $allowedLinks);
         }
 
         $clean = $this->sanitizer->sanitize($raw);
-        $clean = self::normalizeBlockquotes($clean);
 
         return (string) preg_replace_callback(
             '/ class="([^"]*)"/',
@@ -125,7 +127,7 @@ class HtmlAssembler
             static function (array $m): string {
                 $inner = $m[2];
                 $inner = (string) preg_replace(
-                    '/^(\s*(?:<p\b[^>]*>)?)\s*[A-Z][A-Za-z.\'\-\s]{1,45}\b(?:said|says|wrote|added|noted|explained|advised|warned|recalled)\s*[:,]\s*(?=["“])/u',
+                    '/^(\s*(?:<p\b[^>]*>)?)\s*[A-Z][A-Za-z.\'’\-\s]{1,45}\b(?:said|says|wrote|added|noted|explained|advised|warned|recalled)\s*[:,]\s*(?=["“\'‘])/u',
                     '$1',
                     $inner,
                     1

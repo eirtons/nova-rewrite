@@ -79,6 +79,9 @@ class AiClientJsonLightTest extends TestCase
                 && $ctx['prompt_tokens'] === 180
                 && $ctx['cached_tokens'] === 120
                 && $ctx['completion_tokens'] === 12
+                && $ctx['input'] === 180
+                && $ctx['cached'] === 120
+                && $ctx['output'] === 12
                 && $ctx['failure'] === null
                 && $ctx['cooldown_seconds'] === 0;
         });
@@ -183,7 +186,8 @@ class AiClientJsonLightTest extends TestCase
                 && $ctx['cooldown_seconds'] === 0
         );
 
-        // 2. HTTP 5xx：不重试，写入全局 TRANSPORT_COOLDOWN_KEY
+        // 2a. 共用主改写模型（image_judge_model 为空）遇到 HTTP 5xx：不重试，写入全局 TRANSPORT_COOLDOWN_KEY
+        Log::spy();
         Http::swap(new Factory);
         Http::fake(['*' => Http::response(['error' => 'upstream down'], 503)]);
         try {
@@ -194,9 +198,40 @@ class AiClientJsonLightTest extends TestCase
         }
         Http::assertSentCount(1);
         $this->assertTrue(Cache::has(AiClient::TRANSPORT_COOLDOWN_KEY));
+        Log::shouldHaveReceived('log')->withArgs(
+            fn (string $level, string $event, array $ctx): bool => $level === 'warning'
+                && $event === 'nova_rewrite.ai_call'
+                && $ctx['stage'] === 'image_judge'
+                && $ctx['model'] === 'main-model'
+                && $ctx['failure'] === 'upstream'
+                && $ctx['cooldown_seconds'] === 120
+        );
         Cache::forget(AiClient::TRANSPORT_COOLDOWN_KEY);
 
-        // 3. HTTP 429：不重试，写入全局 COOLDOWN_KEY
+        // 2b. 独立 image_judge_model 遇到 HTTP 5xx：不重试，不熔断全局主链 TRANSPORT_COOLDOWN_KEY
+        config()->set('nova-rewrite.gateway.image_judge_model', 'judge-nano');
+        Log::spy();
+        Http::swap(new Factory);
+        Http::fake(['*' => Http::response(['error' => 'upstream down'], 503)]);
+        try {
+            $client->jsonLight('sys', 'user');
+            $this->fail('Expected RequestException on 503 with independent judge model');
+        } catch (RequestException $e) {
+            $this->assertSame(503, $e->response->status());
+        }
+        Http::assertSentCount(1);
+        $this->assertFalse(Cache::has(AiClient::TRANSPORT_COOLDOWN_KEY));
+        $this->assertFalse($client->coolingDown());
+        Log::shouldHaveReceived('log')->withArgs(
+            fn (string $level, string $event, array $ctx): bool => $level === 'warning'
+                && $event === 'nova_rewrite.ai_call'
+                && $ctx['stage'] === 'image_judge'
+                && $ctx['model'] === 'judge-nano'
+                && $ctx['failure'] === 'upstream'
+                && $ctx['cooldown_seconds'] === 0
+        );
+
+        // 3. HTTP 429（即使独立轻量模型）：不重试，仍写入全局 COOLDOWN_KEY
         Http::swap(new Factory);
         Http::fake(['*' => Http::response(['error' => 'rate limited'], 429)]);
         try {
@@ -229,5 +264,35 @@ class AiClientJsonLightTest extends TestCase
 
         // 服务端兜底仍强制清零 inline
         $this->assertSame(['cover' => 1, 'inline' => null, 'used_ai' => true, 'error' => null], $result);
+    }
+
+    public function test_json_light_diagnoses_non_json_gateway_response_upfront_and_logs_short_aliases(): void
+    {
+        Log::spy();
+        $html = '<html><body>Bad Gateway</body></html>';
+        Http::fake([
+            '*' => Http::response($html, 200, ['Content-Type' => 'text/html']),
+        ]);
+
+        $client = app(AiClient::class);
+        try {
+            $client->jsonLight('sys', 'user');
+            $this->fail('Expected RuntimeException on non-JSON gateway response');
+        } catch (RuntimeException $e) {
+            $this->assertSame('AI 返回的不是 JSON', $e->getMessage());
+        }
+
+        Log::shouldHaveReceived('log')->withArgs(function (string $level, string $event, array $ctx) use ($html): bool {
+            return $level === 'warning'
+                && $event === 'nova_rewrite.ai_call'
+                && $ctx['stage'] === 'image_judge'
+                && $ctx['failure'] === 'invalid_json'
+                && is_array($ctx['json_error'] ?? null)
+                && $ctx['json_error']['response_bytes'] === strlen($html)
+                && $ctx['json_error']['has_open_brace'] === false
+                && $ctx['input'] === 0
+                && $ctx['cached'] === 0
+                && $ctx['output'] === 0;
+        });
     }
 }

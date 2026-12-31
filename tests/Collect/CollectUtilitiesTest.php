@@ -115,4 +115,81 @@ HTML;
         $this->assertNotSame('', $res['error']);
         $this->assertArrayHasKey('unreachable', $res);
     }
+
+    public function test_fetch_get_with_retry_marks_404_and_410_unreachable_but_not_curl_timeout(): void
+    {
+        $serverCode = <<<'PHP'
+$server = stream_socket_server('tcp://127.0.0.1:0', $errno, $errstr);
+if (! $server) { exit(1); }
+echo stream_socket_get_name($server, false)."\n";
+fflush(STDOUT);
+while ($conn = @stream_socket_accept($server, 10)) {
+    $req = (string) fread($conn, 4096);
+    if (str_contains($req, ' /404 ')) {
+        fwrite($conn, "HTTP/1.1 404 Not Found\r\nContent-Length: 9\r\nConnection: close\r\n\r\nnot found");
+        fclose($conn);
+    } elseif (str_contains($req, ' /410 ')) {
+        fwrite($conn, "HTTP/1.1 410 Gone\r\nContent-Length: 4\r\nConnection: close\r\n\r\ngone");
+        fclose($conn);
+    } elseif (str_contains($req, ' /timeout ')) {
+        usleep(1_500_000);
+        @fclose($conn);
+    } else {
+        fwrite($conn, "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok");
+        fclose($conn);
+    }
+}
+PHP;
+
+        $cmd = escapeshellarg(PHP_BINARY).' -r '.escapeshellarg($serverCode);
+        $proc = proc_open($cmd, [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
+        $this->assertIsResource($proc);
+
+        try {
+            fclose($pipes[0]);
+            $addr = trim((string) fgets($pipes[1]));
+            $this->assertNotSame('', $addr);
+
+            // 明确终态 404 / 410 标记 unreachable=true
+            $res404 = Fetch::getWithRetry("http://{$addr}/404", [
+                'max_retries' => 1,
+                'timeout' => 2,
+                'connect_timeout' => 1,
+                'retry_sleep' => false,
+            ]);
+            $this->assertFalse($res404['ok']);
+            $this->assertSame(404, $res404['status']);
+            $this->assertTrue($res404['unreachable']);
+
+            $res410 = Fetch::getWithRetry("http://{$addr}/410", [
+                'max_retries' => 1,
+                'timeout' => 2,
+                'connect_timeout' => 1,
+                'retry_sleep' => false,
+            ]);
+            $this->assertFalse($res410['ok']);
+            $this->assertSame(410, $res410['status']);
+            $this->assertTrue($res410['unreachable']);
+
+            // 瞬时超时（cURL error 28）不得标记 unreachable=true
+            $resTimeout = Fetch::getWithRetry("http://{$addr}/timeout", [
+                'max_retries' => 1,
+                'timeout' => 1,
+                'connect_timeout' => 1,
+                'retry_sleep' => false,
+            ]);
+            $this->assertFalse($resTimeout['ok']);
+            $this->assertSame(0, $resTimeout['status']);
+            $this->assertStringContainsString('[28]', $resTimeout['error']);
+            $this->assertFalse($resTimeout['unreachable']);
+        } finally {
+            foreach ([1, 2] as $idx) {
+                if (isset($pipes[$idx]) && is_resource($pipes[$idx])) {
+                    fclose($pipes[$idx]);
+                }
+            }
+            proc_terminate($proc);
+            proc_close($proc);
+        }
+    }
 }

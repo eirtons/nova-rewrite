@@ -438,4 +438,57 @@ final class StockImageMatcherTest extends TestCase
             );
         }
     }
+
+    public function test_safe_fallback_rejects_empty_or_numeric_only_metadata_and_quote_and_cross_domain_regressions(): void
+    {
+        // 1. isSafeFallbackCandidate 拒绝无标签空元数据或纯数字 URL
+        $this->assertFalse(StockImageMatcher::isSafeFallbackCandidate('', '', '', ['tech']));
+        $this->assertFalse(StockImageMatcher::isSafeFallbackCandidate('   ', 'https://example.com/', '', ['tech']));
+        $this->assertFalse(StockImageMatcher::isSafeFallbackCandidate('', 'https://example.com/123456', '', ['tech']));
+        $this->assertFalse(StockImageMatcher::isSafeFallbackCandidate('', 'https://pixabay.com/photos/123456/', '', ['tech']));
+        $this->assertFalse(StockImageMatcher::isSafeFallbackCandidate('', 'https://cdn.example.com/images/998877.jpg', '', ['finance']));
+        $this->assertFalse(StockImageMatcher::isSafeFallbackCandidate('12345', 'https://cdn.example.com/2026/05/998877', '', ['finance']));
+
+        // 2. EXCLUDE_SUBJECT 收紧裸 quotes?，不误杀财经/保险业务词，仍拦截鸡汤/语录卡片图
+        $this->assertFalse(StockImageMatcher::isExcludedSubject('stock quotes wall street'));
+        $this->assertFalse(StockImageMatcher::isExcludedSubject('insurance quote form'));
+        foreach (['inspirational quote', 'motivational-quotes', 'quote-card', 'text quote', 'wise-saying'] as $bad) {
+            $this->assertTrue(StockImageMatcher::isExcludedSubject($bad), "Expected EXCLUDE_SUBJECT for {$bad}");
+        }
+
+        // 3. EV / 汽车垂类放行电力与人物驾驶/充电场景，非相关垂类仍拦截
+        $evTokens = ['ev', 'electric', 'charging', 'battery'];
+        $evMinimal = ['ev', 'charging'];
+        foreach ([
+            'man charging electric car',
+            'woman driving electric suv',
+            'electric car charging cable wires',
+            'power pole ev charger',
+            'electrical cabinet charging station',
+        ] as $evScene) {
+            $this->assertFalse(StockImageMatcher::violatesCrossDomainGuard($evScene, $evTokens), "EV full tokens should allow: {$evScene}");
+            $this->assertFalse(StockImageMatcher::violatesCrossDomainGuard($evScene, $evMinimal), "EV minimal tokens should allow: {$evScene}");
+        }
+        $this->assertFalse(StockImageMatcher::violatesCrossDomainGuard('man charging electric car', ['automotive']));
+        $this->assertFalse(StockImageMatcher::violatesCrossDomainGuard('woman driving electric suv', ['automotive']));
+        $this->assertTrue(StockImageMatcher::violatesCrossDomainGuard('power pole ev charger', ['home', 'interior']));
+        $this->assertTrue(StockImageMatcher::violatesCrossDomainGuard('electrical cabinet charging station', ['home', 'interior']));
+        $this->assertTrue(StockImageMatcher::violatesCrossDomainGuard('man charging electric car', ['home', 'interior']));
+
+        // 4. 新增 3 组原子守卫：健身哑铃 / 士兵军装 / 贫困流浪
+        $this->assertTrue(StockImageMatcher::violatesCrossDomainGuard('dumbbell, barbell, weight-lifting', ['finance', 'investing']));
+        $this->assertTrue(StockImageMatcher::violatesCrossDomainGuard('kettlebell, bench-press, bodybuilder', ['ev', 'charging']));
+        $this->assertFalse(StockImageMatcher::violatesCrossDomainGuard('dumbbell, barbell, weight-lifting', ['fitness']));
+        $this->assertFalse(StockImageMatcher::violatesCrossDomainGuard('dumbbell, barbell, weight-lifting', ['health']));
+
+        $this->assertTrue(StockImageMatcher::violatesCrossDomainGuard('soldiers, military, army, military-uniform', ['finance', 'investing']));
+        $this->assertTrue(StockImageMatcher::violatesCrossDomainGuard('infantry, troops, camouflage, battlefield', ['home', 'interior']));
+        $this->assertFalse(StockImageMatcher::violatesCrossDomainGuard('soldiers, military, army, military-uniform', ['defense']));
+        $this->assertFalse(StockImageMatcher::violatesCrossDomainGuard('soldiers, military, army, military-uniform', ['news']));
+
+        $this->assertTrue(StockImageMatcher::violatesCrossDomainGuard('poverty, homeless, beggar', ['finance', 'personalfinance']));
+        $this->assertTrue(StockImageMatcher::violatesCrossDomainGuard('slum, homelessness, soup-kitchen', ['realestate', 'home']));
+        $this->assertFalse(StockImageMatcher::violatesCrossDomainGuard('poverty, homeless, beggar', ['news']));
+        $this->assertFalse(StockImageMatcher::violatesCrossDomainGuard('poverty, homeless, beggar', ['policy']));
+    }
 }

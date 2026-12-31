@@ -74,9 +74,15 @@ class ImageRelevanceJudgeTest extends TestCase
         $oobInline = ImageRelevanceJudge::parseResponse('{"cover": 1, "inline": -1}', [0, 1, 2]);
         $this->assertSame(['cover' => 1, 'inline' => null, 'valid' => false], $oobInline);
 
-        // 6. allowInline=false 强制清零 inline
+        // 6. allowInline=false 强制清零 inline，且跳过越界/非法 inline 校验以保留合法 cover
         $noInline = ImageRelevanceJudge::parseResponse('{"cover": 0, "inline": 2}', [0, 1, 2], false);
         $this->assertSame(['cover' => 0, 'inline' => null, 'valid' => true], $noInline);
+
+        $noInlineOob = ImageRelevanceJudge::parseResponse('{"cover": 0, "inline": 99}', [0, 1, 2], false);
+        $this->assertSame(['cover' => 0, 'inline' => null, 'valid' => true], $noInlineOob);
+
+        $noInlineBadType = ImageRelevanceJudge::parseResponse('{"cover": 1, "inline": "not-an-index"}', [0, 1, 2], false);
+        $this->assertSame(['cover' => 1, 'inline' => null, 'valid' => true], $noInlineBadType);
 
         // 7. 乱码非 JSON
         $garbage = ImageRelevanceJudge::parseResponse('sorry cannot pick', [0, 1]);
@@ -121,6 +127,35 @@ class ImageRelevanceJudgeTest extends TestCase
         );
         $this->assertFalse($called);
         $this->assertSame(['cover' => null, 'inline' => null, 'used_ai' => false, 'error' => null], $empty);
+
+        // allowInline=false 且模型输出越界 inline 时，仍保留合法 cover 且 used_ai=true
+        $noInlineWithOob = ImageRelevanceJudge::judge(
+            'Motorola Edge 70 Plus Battery and Display Benchmarks',
+            'Consumer Electronics',
+            $candidates,
+            fn (): string => '{"cover": 1, "inline": 99}',
+            allowInline: false
+        );
+        $this->assertSame(['cover' => 1, 'inline' => null, 'used_ai' => true, 'error' => null], $noInlineWithOob);
+
+        // 非法响应（如 allowInline=true 时 inline 越界，或 cover 越界）统一返回双 null 且 used_ai=false
+        $invalidInline = ImageRelevanceJudge::judge(
+            'Motorola Edge 70 Plus Battery and Display Benchmarks',
+            'Consumer Electronics',
+            $candidates,
+            fn (): string => '{"cover": 1, "inline": 99}',
+            allowInline: true
+        );
+        $this->assertSame(['cover' => null, 'inline' => null, 'used_ai' => false, 'error' => 'invalid_judge_response'], $invalidInline);
+
+        $invalidCover = ImageRelevanceJudge::judge(
+            'Motorola Edge 70 Plus Battery and Display Benchmarks',
+            'Consumer Electronics',
+            $candidates,
+            fn (): string => '{"cover": 99, "inline": 1}',
+            allowInline: true
+        );
+        $this->assertSame(['cover' => null, 'inline' => null, 'used_ai' => false, 'error' => 'invalid_judge_response'], $invalidCover);
 
         // 异常安全降级
         $err = ImageRelevanceJudge::judge(

@@ -126,8 +126,8 @@ TEXT;
 
         if (! $parsed['valid']) {
             return [
-                'cover' => $parsed['cover'],
-                'inline' => $parsed['inline'],
+                'cover' => null,
+                'inline' => null,
                 'used_ai' => false,
                 'error' => 'invalid_judge_response',
             ];
@@ -160,13 +160,13 @@ TEXT;
             $allValid = false;
         }
 
-        [$inline, $inlineOk] = self::normalizeIndex($decoded['inline'] ?? null, $validSet);
-        if (! $inlineOk) {
-            $allValid = false;
-        }
-
         if (! $allowInline) {
             $inline = null;
+        } else {
+            [$inline, $inlineOk] = self::normalizeIndex($decoded['inline'] ?? null, $validSet);
+            if (! $inlineOk) {
+                $allValid = false;
+            }
         }
 
         if ($cover !== null && $inline === $cover) {
