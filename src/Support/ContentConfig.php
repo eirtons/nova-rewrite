@@ -24,6 +24,7 @@ class ContentConfig
     /** @var array<string, 'boolean'|'integer'|'float'> 配置值类型强转表（DB 与 config 读取通用） */
     private const TYPES = [
         'gateway.enabled' => 'boolean',
+        'gateway.image_judge_enabled' => 'boolean',
         'gateway.timeout' => 'integer',
         'gateway.cooldown_minutes' => 'integer',
         'gateway.sampling.generation.temperature' => 'float',

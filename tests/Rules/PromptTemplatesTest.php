@@ -129,4 +129,59 @@ class PromptTemplatesTest extends TestCase
         $this->assertStringContainsString('Recipes, how-to steps, Q&A explainers', PromptTemplates::writer());
         $this->assertStringContainsString('Recipes, how-to steps, Q&A explainers', PromptTemplates::factExtraction());
     }
+
+    public function test_writer_prefix_dedup_dual_byte_guardrails_and_shared_6k_prefix(): void
+    {
+        $strict = \Inova\NovaRewrite\Rules\PromptBlocks::writerPrefix(false);
+        $withLinks = \Inova\NovaRewrite\Rules\PromptBlocks::writerPrefix(true);
+
+        // 双边界字节护栏：守住 5120B 跨站缓存窗口与 6144B p6k 共享，同时压在 8192B 上限以内
+        foreach ([$strict, $withLinks] as $prefix) {
+            $len = strlen($prefix);
+            $this->assertGreaterThanOrEqual(5120, $len);
+            $this->assertGreaterThanOrEqual(6144, $len);
+            $this->assertLessThanOrEqual(8192, $len);
+        }
+
+        // writerPrefix(false) 与 writerPrefix(true) 前 6144 字节逐字节一致
+        $this->assertSame(substr($strict, 0, 6144), substr($withLinks, 0, 6144));
+        $this->assertNotSame($strict, $withLinks);
+
+        // 三段拼接后去重校验：高频规则不再原样重复出现多次
+        $this->assertSame(1, substr_count($strict, '"in focus"'));
+        $this->assertSame(1, substr_count($strict, '"to the test"'));
+        $this->assertSame(1, substr_count($strict, '"under scrutiny"'));
+        $this->assertSame(1, substr_count($strict, '"in the spotlight"'));
+        $this->assertSame(1, substr_count($strict, '"fact sheet"'));
+        $this->assertSame(1, substr_count($strict, '"we tested"'));
+        $this->assertSame(1, substr_count($strict, '"100%"'));
+    }
+
+    public function test_writer_template_shares_hot_bucket_with_writer_prefix_and_reviser_stays_lightweight(): void
+    {
+        $prefix = \Inova\NovaRewrite\Rules\PromptBlocks::writerPrefix(false);
+        $writer = PromptTemplates::writer();
+        $reviser = PromptTemplates::reviser();
+
+        $this->assertTrue(str_starts_with($writer, $prefix));
+        $this->assertSame(substr($prefix, 0, 5120), substr($writer, 0, 5120));
+        $this->assertSame(substr($prefix, 0, 6144), substr($writer, 0, 6144));
+        $this->assertSame(
+            \Inova\NovaRewrite\Pipeline\GatewayRequest::prefixHashes($prefix)['6144'],
+            \Inova\NovaRewrite\Pipeline\GatewayRequest::prefixHashes($writer)['6144']
+        );
+        $this->assertSame(
+            \Inova\NovaRewrite\Pipeline\GatewayRequest::resolveCacheKey($prefix, 'generation', 'site-a', 'https://site-a.test'),
+            \Inova\NovaRewrite\Pipeline\GatewayRequest::resolveCacheKey($writer, 'generation', 'site-a', 'https://site-a.test')
+        );
+
+        // 保留模板专有指令块
+        $this->assertStringContainsString('INPUT FIELDS IN USER JSON:', $writer);
+        $this->assertStringContainsString('INTENT-DRIVEN FORMATS', $writer);
+        $this->assertStringContainsString('STRICT JSON OUTPUT CONTRACT:', $writer);
+
+        // reviser() 保持轻量 2932B，不强行拼入 writerPrefix
+        $this->assertSame(2932, strlen($reviser));
+        $this->assertFalse(str_starts_with($reviser, $prefix));
+    }
 }

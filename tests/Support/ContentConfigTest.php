@@ -112,6 +112,43 @@ class ContentConfigTest extends TestCase
         });
     }
 
+    public function test_image_judge_config_defaults_env_binding_and_client_switch(): void
+    {
+        $this->withEnv(['REWRITE_IMAGE_JUDGE_ENABLED' => null, 'REWRITE_IMAGE_JUDGE_MODEL' => null], function (): void {
+            $loaded = require __DIR__.'/../../config/nova-rewrite.php';
+            $this->assertTrue($loaded['gateway']['image_judge_enabled']);
+            $this->assertNull($loaded['gateway']['image_judge_model']);
+        });
+
+        $this->withEnv(['REWRITE_IMAGE_JUDGE_ENABLED' => '', 'REWRITE_IMAGE_JUDGE_MODEL' => ''], function (): void {
+            $loaded = require __DIR__.'/../../config/nova-rewrite.php';
+            $this->assertTrue($loaded['gateway']['image_judge_enabled']);
+            $this->assertNull($loaded['gateway']['image_judge_model']);
+        });
+
+        $this->withEnv(['REWRITE_IMAGE_JUDGE_ENABLED' => 'false', 'REWRITE_IMAGE_JUDGE_MODEL' => 'judge-mini'], function (): void {
+            $loaded = require __DIR__.'/../../config/nova-rewrite.php';
+            $this->assertFalse($loaded['gateway']['image_judge_enabled']);
+            $this->assertSame('judge-mini', $loaded['gateway']['image_judge_model']);
+        });
+
+        $client = app(AiClient::class);
+        config()->set('nova-rewrite.gateway.api_key', null);
+        $this->assertFalse($client->imageJudgeEnabled());
+
+        config()->set('nova-rewrite.gateway.api_key', 'sk-test');
+        config()->set('nova-rewrite.gateway.enabled', true);
+        config()->set('nova-rewrite.gateway.image_judge_enabled', true);
+        $this->assertTrue($client->imageJudgeEnabled());
+
+        config()->set('nova-rewrite.gateway.image_judge_enabled', false);
+        $this->assertFalse($client->imageJudgeEnabled());
+
+        config()->set('nova-rewrite.gateway.image_judge_enabled', true);
+        app(ContentConfig::class)->set('gateway.image_judge_enabled', false);
+        $this->assertFalse($client->imageJudgeEnabled());
+    }
+
     public function test_get_uses_config_as_single_non_db_source_without_runtime_env_override(): void
     {
         $cfg = app(ContentConfig::class);

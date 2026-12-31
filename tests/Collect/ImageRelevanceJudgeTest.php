@@ -30,6 +30,25 @@ class ImageRelevanceJudgeTest extends TestCase
         $this->assertStringContainsString('Topic: Energy Infrastructure', $prompt['user']);
     }
 
+    public function test_build_prompt_system_is_byte_identical_regardless_of_allow_inline(): void
+    {
+        $candidates = [
+            ['index' => 0, 'tags' => 'battery, substation, grid', 'slug' => 'grid-battery-1'],
+            ['index' => 1, 'tags' => 'solar, inverter, panel', 'slug' => 'solar-panel-2'],
+        ];
+
+        $yes = ImageRelevanceJudge::buildPrompt('Grid Storage Milestone', 'Energy', $candidates, true);
+        $no = ImageRelevanceJudge::buildPrompt('Grid Storage Milestone', 'Energy', $candidates, false);
+
+        $this->assertSame($yes['system'], $no['system']);
+        $this->assertStringContainsString('Allow inline: yes', $yes['user']);
+        $this->assertStringContainsString('Allow inline: no', $no['user']);
+        $this->assertSame(
+            \Inova\NovaRewrite\Pipeline\GatewayRequest::resolveCacheKey($yes['system'], 'image_judge', 'demo'),
+            \Inova\NovaRewrite\Pipeline\GatewayRequest::resolveCacheKey($no['system'], 'image_judge', 'demo')
+        );
+    }
+
     public function test_parse_response_handles_valid_json_code_fence_dedup_and_rejections(): void
     {
         // 1. 合法 JSON

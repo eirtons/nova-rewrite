@@ -16,6 +16,10 @@ return [
         'api_key' => env('REWRITE_API_KEY') ?: null,
         'model' => env('REWRITE_MODEL') ?: 'rewrite-default',
         'extract_model' => env('REWRITE_EXTRACT_MODEL') ?: null,
+        'image_judge_enabled' => env('REWRITE_IMAGE_JUDGE_ENABLED') !== null && env('REWRITE_IMAGE_JUDGE_ENABLED') !== ''
+            ? filter_var(env('REWRITE_IMAGE_JUDGE_ENABLED'), FILTER_VALIDATE_BOOLEAN)
+            : true,
+        'image_judge_model' => env('REWRITE_IMAGE_JUDGE_MODEL') ?: null,
         'timeout' => (int) (env('REWRITE_API_TIMEOUT') ?: 120),
         'connect_timeout' => 15,
         'retry_times' => 1,

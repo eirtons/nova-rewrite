@@ -21,15 +21,11 @@ final class ImageRelevanceJudge
      */
     public static function buildPrompt(string $title, string $domainLabel, array $candidates, bool $allowInline = true): array
     {
-        $inlineRule = $allowInline
-            ? 'Optionally pick one distinct inline index ("inline": int|null) showing a complementary angle only if strongly relevant; omit ("inline": null) whenever uncertain.'
-            : 'Inline images are disabled for this request: always set "inline" to null.';
-
-        $system = <<<TEXT
+        $system = <<<'TEXT'
 You are a picture editor selecting stock images strictly by real-world semantic relevance to the article topic and headline.
 From the numbered candidates, pick:
 1. "cover": index (int|null) of the single best semantically matching cover image.
-2. "inline": index (int|null) of a different candidate ("inline" != "cover"). {$inlineRule}
+2. "inline": index (int|null) of a different candidate ("inline" != "cover"). Check the user input field "Allow inline": when "Allow inline: no", ALWAYS set "inline" to null; when "Allow inline: yes", optionally pick one distinct complementary angle only if strongly relevant, and set "inline" to null whenever uncertain.
 
 Strict rejection rules:
 - Reject literal puns, homonyms, word collisions, or cross-domain objects whose real visual subject does not belong in the article's actual context.

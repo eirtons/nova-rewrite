@@ -47,33 +47,88 @@ class AiClient
         return (bool) $cfg->get('gateway.enabled', true) && filled($cfg->get('gateway.api_key'));
     }
 
+    public function imageJudgeEnabled(): bool
+    {
+        $val = $this->config()->get('gateway.image_judge_enabled', true);
+
+        return $this->enabled() && ($val === null ? true : (bool) $val);
+    }
+
     /** @return array<string, mixed> */
     public function json(string $instructions, array $input, int $maxTokens = 8000, ?string $model = null, ?string $stage = null): array
     {
-        return $this->runJson($instructions, $input, $maxTokens, $model, $stage, false);
+        return $this->runJson($instructions, GatewayRequest::encode($input), $maxTokens, $model, $stage, issues: (array) ($input['issues'] ?? []));
     }
 
     /** 遵守站点冷却和超时，不重试网络故障，不透传模型原文。 */
     public function jsonOnce(string $instructions, array $input, int $maxTokens = 8000, string $stage = 'generation'): array
     {
-        return $this->runJson($instructions, $input, $maxTokens, null, $stage, true);
+        return $this->runJson($instructions, GatewayRequest::encode($input), $maxTokens, null, $stage, singleAttempt: true, issues: (array) ($input['issues'] ?? []));
     }
 
-    private function runJson(string $instructions, array $input, int $maxTokens, ?string $model, ?string $stage, bool $singleAttempt): array
-    {
+    /**
+     * 轻量 JSON 调用（用于选图语义裁决等短平快任务）：
+     * 遵守 enabled 与 coolingDown，不重试、短超时，走统一遥测日志；
+     * 429/5xx 触发全局冷却，短超时/连接超时不触发全局 120s 传输冷却。
+     *
+     * @return array<string, mixed>
+     */
+    public function jsonLight(
+        string $instructions,
+        string $userText,
+        int $maxTokens = 200,
+        string $stage = 'image_judge',
+        ?string $model = null,
+        ?int $timeout = null,
+        float $temperature = 0.0,
+    ): array {
+        return $this->runJson(
+            $instructions,
+            $userText,
+            $maxTokens,
+            $model,
+            $stage,
+            light: true,
+            timeoutOverride: $timeout,
+            samplingOverride: ['temperature' => $temperature],
+        );
+    }
+
+    /**
+     * @param  array<int, mixed>  $issues
+     * @param  array<string, float>|null  $samplingOverride
+     * @return array<string, mixed>
+     */
+    private function runJson(
+        string $instructions,
+        string $promptText,
+        int $maxTokens,
+        ?string $model,
+        ?string $stage,
+        bool $singleAttempt = false,
+        bool $light = false,
+        ?int $timeoutOverride = null,
+        ?array $samplingOverride = null,
+        array $issues = [],
+    ): array {
         $this->lastUsage = null;
         $cfg = $this->config();
         throw_unless($this->enabled(), RuntimeException::class, 'AI 网关未启用或未配置 API Key（请在 .env 中配置 REWRITE_API_KEY）。');
 
-        $resolvedModel = filled($model)
-            ? (string) $model
-            : ($stage === 'extraction' && filled($cfg->get('gateway.extract_model'))
-                ? (string) $cfg->get('gateway.extract_model')
-                : (string) $cfg->get('gateway.model', 'rewrite-default'));
+        $resolvedModel = $this->resolveModel($model, $stage, $cfg);
         $gateway = new GatewayRequest((string) $cfg->get('gateway.url'), (string) $cfg->get('gateway.api_key'), $resolvedModel);
-        $timeout = (int) $cfg->get('gateway.timeout', 120);
-        $connect = (int) $cfg->get('gateway.connect_timeout', 15);
-        $timeout = $singleAttempt ? max(15, $timeout) : (self::STAGE_TIMEOUTS[$stage ?? ''] ?? $timeout);
+        $cfgTimeout = (int) $cfg->get('gateway.timeout', 120);
+        $cfgConnect = (int) $cfg->get('gateway.connect_timeout', 15);
+        if ($light) {
+            $timeout = $timeoutOverride !== null ? max(1, $timeoutOverride) : min(10, max(1, $cfgTimeout));
+            $connect = min(5, max(1, $cfgConnect), $timeout);
+        } elseif ($singleAttempt) {
+            $timeout = max(15, $cfgTimeout);
+            $connect = max(5, $cfgConnect);
+        } else {
+            $timeout = self::STAGE_TIMEOUTS[$stage ?? ''] ?? $cfgTimeout;
+            $connect = $cfgConnect;
+        }
         $started = hrtime(true);
         $response = null;
         $failure = null;
@@ -81,14 +136,16 @@ class AiClient
         $jsonDiagnostic = null;
 
         try {
-            if ($singleAttempt && $this->coolingDown()) {
+            if (($singleAttempt || $light) && $this->coolingDown()) {
                 $failure = 'cooldown';
                 throw new RuntimeException('AI 网关冷却中，请稍后重试');
             }
-            $sampling = $this->samplingFor($stage);
-            if ($singleAttempt) {
+            $sampling = $samplingOverride ?? $this->samplingFor($stage);
+            if ($light) {
+                $request = $gateway->http($timeout, $connect)->retry(0, 0)->truncateExceptionsAt(0);
+            } elseif ($singleAttempt) {
                 $sampling['temperature'] ??= 0.3;
-                $request = $gateway->http($timeout, max(5, $connect))->truncateExceptionsAt(0);
+                $request = $gateway->http($timeout, $connect)->truncateExceptionsAt(0);
             } else {
                 $request = $gateway->http($timeout, $connect)->retry(
                     (int) $cfg->get('gateway.retry_times', 1),
@@ -99,7 +156,7 @@ class AiClient
                 );
             }
             $cacheKey = GatewayRequest::resolveCacheKey($instructions, $stage, (string) $cfg->get('project', ''));
-            $response = $gateway->send($request, $instructions, GatewayRequest::encode($input), $sampling, $maxTokens, cacheKey: $cacheKey)->throw();
+            $response = $gateway->send($request, $instructions, $promptText, $sampling, $maxTokens, cacheKey: $cacheKey)->throw();
             $payload = $response->json();
             if ($singleAttempt && ! is_array($payload)) {
                 $failure = 'invalid_json';
@@ -145,8 +202,10 @@ class AiClient
                 str_contains($e->getMessage(), 'cURL error 28') => 'timeout',
                 default => 'connection',
             };
-            $cooldown = 120;
-            Cache::add(self::TRANSPORT_COOLDOWN_KEY, true, now()->addSeconds($cooldown));
+            if (! $light) {
+                $cooldown = 120;
+                Cache::add(self::TRANSPORT_COOLDOWN_KEY, true, now()->addSeconds($cooldown));
+            }
             throw $e;
         } finally {
             $requestId = $response?->header('x-request-id') ?: $response?->header('request-id') ?: $response?->json('request_id');
@@ -166,12 +225,29 @@ class AiClient
                 'failure' => $failure,
                 'cooldown_seconds' => $cooldown,
             ] + ($jsonDiagnostic !== null ? ['json_error' => $jsonDiagnostic] : [])
-              + GatewayRequest::metrics($instructions, $stage, $inputTokens, $cached, (array) ($input['issues'] ?? []), $gateway->lastRequestMeta ?? []);
+              + GatewayRequest::metrics($instructions, $stage, $inputTokens, $cached, $issues, $gateway->lastRequestMeta ?? []);
             if ($singleAttempt) {
                 $context += ['input' => $inputTokens ?? 0, 'cached' => $cached ?? 0, 'output' => $output ?? 0];
             }
             Log::log($failure === null ? 'info' : 'warning', 'nova_rewrite.ai_call', $context);
         }
+    }
+
+    private function resolveModel(?string $model, ?string $stage, ContentConfig $cfg): string
+    {
+        if (filled($model)) {
+            return (string) $model;
+        }
+
+        if ($stage === 'image_judge' && filled($cfg->get('gateway.image_judge_model'))) {
+            return (string) $cfg->get('gateway.image_judge_model');
+        }
+
+        if (in_array($stage, ['extraction', 'image_judge'], true) && filled($cfg->get('gateway.extract_model'))) {
+            return (string) $cfg->get('gateway.extract_model');
+        }
+
+        return (string) $cfg->get('gateway.model', 'rewrite-default');
     }
 
     /**
