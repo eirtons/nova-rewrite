@@ -3,6 +3,7 @@
 namespace Inova\NovaRewrite\Pipeline;
 
 use Inova\NovaRewrite\Gates\NumberCheck;
+use Inova\NovaRewrite\Gates\OriginalityGate;
 use Inova\NovaRewrite\Gates\TextTools;
 
 /**
@@ -662,6 +663,16 @@ final class ParagraphRevision
         }
 
         if ($this->original === '') {
+            // 扩写必须提供新内容。复用词法归一化，避免仅改大小写、标点或强调标签就通过。
+            $words = TextTools::words($sanitized);
+            $gate = new OriginalityGate;
+            $threshold = max(8, (int) ceil(count($words) * 0.8));
+            foreach (TextTools::paragraphs($this->html) as $existing) {
+                $prior = TextTools::words($existing);
+                if ($words === $prior || $gate->longestRun($words, $prior, $threshold) >= $threshold) {
+                    return null;
+                }
+            }
             $sanitized = '<p>'.$sanitized."</p>\n";
         }
 

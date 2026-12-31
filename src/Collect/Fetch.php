@@ -118,8 +118,13 @@ class Fetch
             $mh = curl_multi_init();
             $handles = [];
 
+            $retryAfter = [];
             foreach ($batch as $url) {
-                $ch = self::buildCurlHandle($url, $timeout, $connectTimeout, $maxBytes, $maxRedirects, $userAgent, $headers, $proxy);
+                if (self::coolingDown($url)) {
+                    $results[$url] = self::limitedResponse();
+                    continue;
+                }
+                $ch = self::buildCurlHandle($url, $timeout, $connectTimeout, $maxBytes, $maxRedirects, $userAgent, $headers, $proxy, $retryAfter[$url]);
                 curl_multi_add_handle($mh, $ch);
                 $handles[$url] = $ch;
             }
@@ -135,6 +140,9 @@ class Fetch
                 $body = curl_multi_getcontent($ch);
                 $httpCode = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
                 $curlError = curl_error($ch);
+                if ($httpCode === 429) {
+                    self::recordRateLimit($url, $retryAfter[$url]);
+                }
                 curl_multi_remove_handle($mh, $ch);
                 curl_close($ch);
 
@@ -195,16 +203,25 @@ class Fetch
         ];
 
         for ($attempt = 1; $attempt <= $maxRetries; $attempt++) {
+            if (self::coolingDown($url)) {
+                return self::limitedResponse() + ['unreachable' => false];
+            }
             if ($attempt > 1 && $retrySleep) {
                 sleep((int) pow(2, $attempt - 1));
             }
 
-            $ch = self::buildCurlHandle($url, $timeout, $connectTimeout, $maxBytes, $maxRedirects, $userAgent, $headers, $proxy);
+            $ch = self::buildCurlHandle($url, $timeout, $connectTimeout, $maxBytes, $maxRedirects, $userAgent, $headers, $proxy, $retryAfter);
             $response = curl_exec($ch);
             $httpCode = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
             $curlError = curl_error($ch);
             $curlErrno = curl_errno($ch);
             curl_close($ch);
+
+            if ($httpCode === 429) {
+                self::recordRateLimit($url, $retryAfter);
+
+                return self::limitedResponse() + ['unreachable' => false];
+            }
 
             if ($response !== false && $httpCode === 200) {
                 return [
@@ -232,7 +249,7 @@ class Fetch
             }
 
             $error = "HTTP {$httpCode}";
-            if (($httpCode === 429 || $httpCode >= 500 || $httpCode === 403) && $attempt < $maxRetries) {
+            if (($httpCode >= 500 || $httpCode === 403) && $attempt < $maxRetries) {
                 continue;
             }
 
@@ -244,6 +261,11 @@ class Fetch
                 'unreachable' => in_array($httpCode, [403, 404, 410], true),
             ];
         }
+    }
+
+    private static function limitedResponse(): array
+    {
+        return ['ok' => false, 'status' => 429, 'body' => '', 'error' => 'HTTP 429'];
     }
 
     /**
@@ -258,7 +280,9 @@ class Fetch
         string $userAgent,
         array $headers,
         string $proxy,
+        ?string &$retryAfter,
     ): \CurlHandle {
+        $retryAfter = null;
         $ch = curl_init();
         $curlOpts = [
             CURLOPT_URL => $url,
@@ -271,6 +295,15 @@ class Fetch
             CURLOPT_CONNECTTIMEOUT => $connectTimeout,
             CURLOPT_USERAGENT => $userAgent,
             CURLOPT_HTTPHEADER => $headers,
+            CURLOPT_HEADERFUNCTION => static function ($handle, string $line) use (&$retryAfter): int {
+                if (str_starts_with($line, 'HTTP/')) {
+                    $retryAfter = null;
+                } elseif (stripos($line, 'Retry-After:') === 0) {
+                    $retryAfter = trim(substr($line, 12));
+                }
+
+                return strlen($line);
+            },
             CURLOPT_ENCODING => '',
             CURLOPT_NOPROGRESS => false,
             CURLOPT_PROGRESSFUNCTION => static fn ($res, int $dlTotal, int $dlNow): int => ($dlNow > $maxBytes || $dlTotal > $maxBytes) ? 1 : 0,

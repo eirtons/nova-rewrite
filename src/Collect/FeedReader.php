@@ -22,6 +22,7 @@ class FeedReader
      *
      * @return list<array{
      *   guid: ?string,
+     *   byline: ?string,
      *   url: string,
      *   title: string,
      *   summary: string,
@@ -43,6 +44,7 @@ class FeedReader
 
             $items[] = [
                 'guid' => $item['guid'],
+                'byline' => $item['byline'],
                 'url' => Str::limit($url, 690, ''),
                 'title' => $title,
                 'summary' => Str::limit(trim(html_entity_decode(strip_tags((string) ($item['summary'] ?? '')), ENT_QUOTES | ENT_HTML5)), 2000, ''),
@@ -93,7 +95,7 @@ class FeedReader
 
     /** 保留长链接与原始发布时间。content 仅含明确提供的正文，不用摘要补齐。
      *
-     * @return iterable<array{guid: ?string, url: ?string, title: ?string, summary: ?string, content: string, images: list<string>, date: ?Carbon}>
+     * @return iterable<array{guid: ?string, byline: ?string, url: ?string, title: ?string, summary: ?string, content: string, images: list<string>, date: ?Carbon}>
      */
     public function rawEntries(string $body): iterable
     {
@@ -104,6 +106,7 @@ class FeedReader
 
             yield [
                 'guid' => ((string) $item->guid) ?: null,
+                'byline' => $this->byline((string) $item->children('dc', true)->creator, (string) $item->author),
                 'url' => trim((string) $item->link) ?: null,
                 'title' => (string) $item->title,
                 'summary' => $summary,
@@ -126,6 +129,7 @@ class FeedReader
 
             yield [
                 'guid' => ((string) $entry->id) ?: null,
+                'byline' => $this->byline((string) $entry->author->name, (string) $xml->author->name),
                 'url' => $link,
                 'title' => (string) $entry->title,
                 'summary' => $summary,
@@ -134,6 +138,18 @@ class FeedReader
                 'date' => $this->date((string) ($entry->published ?: $entry->updated)),
             ];
         }
+    }
+
+    private function byline(string ...$values): ?string
+    {
+        foreach ($values as $value) {
+            $value = trim((string) preg_replace('/\s+/u', ' ', strip_tags($value)));
+            if ($value !== '') {
+                return $value;
+            }
+        }
+
+        return null;
     }
 
     /** @return list<string> 高清优先排序：media:content → enclosure → 正文 <img> → media:thumbnail */

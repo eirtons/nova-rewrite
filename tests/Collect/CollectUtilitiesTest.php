@@ -166,7 +166,10 @@ echo stream_socket_get_name($server, false)."\n";
 fflush(STDOUT);
 while ($conn = @stream_socket_accept($server, 10)) {
     $req = (string) fread($conn, 4096);
-    if (str_contains($req, ' /404 ')) {
+    if (str_contains($req, ' /429 ')) {
+        fwrite($conn, "HTTP/1.1 429 Too Many Requests\r\nRetry-After: 1200\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+        fclose($conn);
+    } elseif (str_contains($req, ' /404 ')) {
         fwrite($conn, "HTTP/1.1 404 Not Found\r\nContent-Length: 9\r\nConnection: close\r\n\r\nnot found");
         fclose($conn);
     } elseif (str_contains($req, ' /410 ')) {
@@ -212,6 +215,19 @@ PHP;
             $this->assertSame(410, $res410['status']);
             $this->assertTrue($res410['unreachable']);
 
+            $limited = "http://{$addr}/429";
+            $other = "http://{$addr}/ok";
+            $batch = Fetch::getBatch([$limited, $other], ['concurrency' => 1]);
+            $this->assertSame(429, $batch[$limited]['status']);
+            $this->assertSame(429, $batch[$other]['status']);
+            $this->travel(1000)->seconds();
+            $this->assertSame(429, Fetch::getWithRetry($other)['status']);
+            $this->travel(201)->seconds();
+            $this->assertSame(429, Fetch::getWithRetry($limited)['status']);
+            $this->assertTrue(Fetch::coolingDown($other));
+            $this->travel(1201)->seconds();
+            $this->assertTrue(Fetch::getWithRetry($other)['ok']);
+
             // 瞬时超时（cURL error 28）不得标记 unreachable=true
             $resTimeout = Fetch::getWithRetry("http://{$addr}/timeout", [
                 'max_retries' => 1,
@@ -232,5 +248,15 @@ PHP;
             proc_terminate($proc);
             proc_close($proc);
         }
+    }
+
+    public function test_feed_reader_preserves_rss_and_atom_byline(): void
+    {
+        $reader = new FeedReader;
+        $item = '<title>Test</title><link>https://example.org</link>';
+        $xml = '<rss xmlns:dc="http://purl.org/dc/elements/1.1/"><channel><item>'.$item.'<dc:creator>Alex &amp; Lee</dc:creator></item><item>'.$item.'<author>Pat</author></item></channel></rss>';
+        $this->assertSame(['Alex & Lee', 'Pat'], array_column($reader->parse($xml), 'byline'));
+        $atom = '<feed xmlns="http://www.w3.org/2005/Atom"><entry><title>Test</title><link href="https://example.org"/><author><name>Alex</name></author></entry></feed>';
+        $this->assertSame('Alex', $reader->parse($atom)[0]['byline']);
     }
 }

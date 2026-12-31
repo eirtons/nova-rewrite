@@ -501,4 +501,14 @@ class ParagraphRevisionTest extends TestCase
         $this->assertSame(['content' => 'fallback'], $fallbackRes);
         $this->assertSame('insufficient_content', $insuffOutcomes[0]['reason']);
     }
+
+    public function test_expansion_rejects_recycled_paragraphs_across_sections_but_allows_new_facts(): void
+    {
+        $html = '<h2>Start</h2><p>First paragraph.</p><h2>End</h2><p>The new bridge will open to all local residents in early May.</p>';
+        $target = ParagraphRevision::locate($html, [['rule' => 'too_short']], 'Facts.');
+        $this->assertNull($target->apply(['paragraph' => 'First paragraph.']));
+        $this->assertNull($target->apply(['paragraph' => 'THE new <strong>bridge</strong> will open to all local residents in early May!']));
+        $this->assertNull($target->apply(['paragraph' => 'The new bridge will open to all local residents in early May, officials said.']));
+        $this->assertNotNull($target->apply(['paragraph' => 'The new bridge will connect two towns and cut travel time by ten minutes.']));
+    }
 }

@@ -21,6 +21,7 @@ final class GateResult
         $items = array_map(static fn (array $issue): array => array_filter([
             'rule' => $issue['rule'] ?? $issue['type'] ?? null,
             'problem' => $issue['fix'] ?? $issue['detail'] ?? $issue['message'] ?? null,
+            'detail' => isset($issue['fix']) && ($issue['detail'] ?? null) !== $issue['fix'] ? ($issue['detail'] ?? null) : null,
             'sentence' => $issue['sentence'] ?? null,
             'matched' => $issue['matched'] ?? null,
         ], static fn ($value) => $value !== null && $value !== ''), $issues);

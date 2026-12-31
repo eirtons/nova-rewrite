@@ -1081,4 +1081,12 @@ class PublishGateTest extends TestCase
         ]);
         $this->assertContains('prompt_leak', array_column($leakRes->issues, 'rule'));
     }
+
+    public function test_revision_keeps_distinct_evidence_when_fix_is_already_set(): void
+    {
+        $base = ['rule' => 'overlap', 'fix' => 'Rewrite', 'message' => 'Rewrite'];
+        $actual = GateResult::revisionIssues([$base + ['detail' => 'First'], $base + ['detail' => 'Second']]);
+        $this->assertSame(['First', 'Second'], array_column($actual, 'detail'));
+        $this->assertSame(['Rewrite', 'Rewrite'], array_column($actual, 'problem'));
+    }
 }
