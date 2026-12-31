@@ -10,6 +10,7 @@ use Inova\NovaAdmin\Concerns\RecordsGoneOnDelete;
 use Inova\NovaAdmin\Models\UrlRule;
 use Inova\NovaRewrite\Concerns\HasArticleStatus;
 use Inova\NovaRewrite\Enums\ArticleStatus;
+use Inova\NovaRewrite\Pipeline\ScheduledPublication;
 use Inova\NovaRewrite\Tests\TestCase;
 use ValueError;
 
@@ -25,6 +26,7 @@ class HasArticleStatusTest extends TestCase
             $table->string('slug')->unique();
             $table->string('status', 20)->default('draft');
             $table->timestamp('published_at')->nullable();
+            $table->timestamp('went_live_at')->nullable();
             $table->timestamps();
         });
 
@@ -46,6 +48,27 @@ class HasArticleStatusTest extends TestCase
             $table->string('reason')->nullable();
             $table->timestamps();
         });
+    }
+
+    public function test_scheduled_publications_are_claimed_once_and_respect_reschedules_and_withdrawals(): void
+    {
+        $now = now()->startOfSecond();
+        foreach (['due', 'future', 'draft', 'archived'] as $slug) {
+            TestGovernedArticleModel::create([
+                'status' => in_array($slug, ['draft', 'archived']) ? $slug : 'published',
+                'slug' => $slug,
+                'published_at' => $slug === 'future' ? $now->copy()->addHour() : $now,
+            ]);
+            UrlRule::create(['source_path' => '/articles/'.$slug, 'status_code' => 410]);
+        }
+        $due = TestGovernedArticleModel::whereSlug('due');
+        $this->assertSame(0, ScheduledPublication::claim($due, $now->timestamp - 1));
+        $this->assertDatabaseCount('url_rules', 4);
+        $this->assertSame(1, ScheduledPublication::claim($due, $now->timestamp));
+        $this->assertNotNull($due->first()->went_live_at);
+        $this->assertDatabaseMissing('url_rules', ['source_path' => '/articles/due']);
+        $this->assertSame(0, ScheduledPublication::claim(TestGovernedArticleModel::query()));
+        $this->assertDatabaseCount('url_rules', 3);
     }
 
     public function test_casts_scopes_and_state_transitions(): void
